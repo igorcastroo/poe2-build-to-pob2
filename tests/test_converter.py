@@ -7,7 +7,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from converter import (convert, ConversionError, decode, encode, passive_map,
                        stage_key, validate_roundtrip, write_outputs, DEFAULT_CATALOG)
-from catalog_tools import extract_uniques
+from catalog_tools import extract_base_implicits, extract_uniques
 
 
 class ConverterTests(unittest.TestCase):
@@ -144,10 +144,19 @@ class ConverterTests(unittest.TestCase):
         items = root.findall('Items/Item')
         self.assertEqual(len(items), 2)
         self.assertIn('Rarity: RARE\nGold Amulet\nGold Amulet', items[0].text)
+        self.assertIn('Implicits: 1\n{range:0.5}(12-20)% increased Rarity of Items found', items[0].text)
         self.assertIn('+9% to all Elemental Resistances', items[0].text)
         self.assertTrue(items[1].text.startswith('Rarity: UNIQUE\nForgotten Warden\nPrimal Markings\n'))
         self.assertIn('Spirit', items[1].text)
         self.assertTrue(all(slot.get('itemId') != '0' for slot in root.findall('Items/ItemSet/Slot')))
+
+    def test_prismatic_ring_includes_catalog_base_implicit(self):
+        path = self.file('Act 1', self.build(inventory_slots=[
+            {'inventory_id': 'Ring1', 'additional_text': 'Prismatic Ring'},
+        ]))
+        xml, code, _ = convert([path])
+        item = validate_roundtrip(xml, code).find('Items/Item')
+        self.assertIn('Implicits: 1\n{range:0.5}+(7-10)% to all Elemental Resistances', item.text)
 
     def test_unique_name_equips_complete_current_template(self):
         path = self.file('Interludes', self.build(inventory_slots=[
@@ -177,6 +186,17 @@ class ConverterTests(unittest.TestCase):
             '[[\nAmbiguous\nBase A\n]],[[\nAmbiguous\nBase B\n]]}', encoding='utf-8')
         self.assertEqual(extract_uniques(self.base),
                          {'Known': 'Rarity: UNIQUE\nKnown\nBase\n+(10-20) to maximum Life'})
+
+    def test_base_implicit_extraction_ignores_ambiguous_names(self):
+        (self.base / 'bases.lua').write_text(
+            'itemBases["Known"] = {\n implicit = "+(7-10)% to all Elemental Resistances",\n}\n'
+            'itemBases["Multiple"] = {\n implicit = "+1 Prefix\\n-1 Suffix",\n}\n'
+            'itemBases["Ambiguous"] = {\n implicit = "+1 to Strength",\n}\n'
+            'itemBases["Ambiguous"] = {\n implicit = "+1 to Dexterity",\n}\n', encoding='utf-8')
+        self.assertEqual(extract_base_implicits(self.base), {
+            'Known': '+(7-10)% to all Elemental Resistances',
+            'Multiple': '+1 Prefix\n-1 Suffix',
+        })
 
     def test_older_catalog_without_uniques_keeps_notes(self):
         self.catalog.pop('uniques', None)

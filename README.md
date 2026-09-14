@@ -12,7 +12,7 @@
 - Uses an embedded, valid **PoB2 code** from a guide directly when one is published; otherwise imports every public **Mobalytics Build Planner Export** variant. The final code is copied automatically.
 - Converts GGG passive IDs to PoB2 numeric hashes with the bundled 0_5 catalog or a validated alternate map.
 - Preserves active gems, support gems, stage notes, weapon sets, and matching quest-reward selections.
-- Creates editable PoB2 equipment suggestions from Mobalytics bases, named uniques, and supplied modifier lines when the official PoB2 catalog can confirm the item base.
+- Creates editable PoB2 equipment suggestions from Mobalytics bases, including their catalogued implicits, named uniques, and supplied modifier lines when the official PoB2 catalog can confirm the item base.
 - Generates XML, a zlib + Base64 import code, and a report. XML/code round-trip and set references are validated before output.
 - Offers Portuguese (Brazil) and English (US) interface text. Translation changes only the application interface, never imported build data.
 
@@ -124,7 +124,7 @@ that exactly match the bundled PoB2 catalog now create equipped items with their
 The catalog contains 432 unambiguous unique templates from the same PoB2 commit as the other mappings.
 The `Current` variant is selected when available, and modifier ranges use midpoint rolls (`{range:0.5}`).
 These are catalog defaults, not the guide's actual rolls; this is recorded in the slot note and report.
-Unknown or ambiguous names remain notes with `itemId=0`. An exact known base plus numbered modifiers still creates an editable rare suggestion item. Its base is repeated as the required rare name, and `Item Level: 1` is parser scaffolding.
+Unknown or ambiguous names remain notes with `itemId=0`. An exact known base plus numbered modifiers still creates an editable rare suggestion item. Catalogued base implicits are emitted in PoB2's `Implicits: N` section with midpoint rolls when the guide does not supply a roll. Its base is repeated as the required rare name, and `Item Level: 1` is parser scaffolding. Ambiguous base names do not receive a guessed implicit.
 For sources that provide actual PoB item text, an `inventory_slots` entry may use `raw_text` beginning
 with `Rarity: ...`. This text takes precedence over the catalog and is copied literally. PoB2 remains
 responsible for parsing the item's base and modifiers. Older custom catalogs without `uniques` keep

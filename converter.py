@@ -246,6 +246,11 @@ def suggestion_item_text(item, catalog):
     modifiers = [match.group(1) for line in lines[1:]
                  if (match := re.fullmatch(r'\d+\.\s+(.+)', line))]
     result = ['Rarity: RARE', lines[0], lines[0], '--------', 'Item Level: 1']
+    implicit = catalog.get('base_implicits', {}).get(lines[0])
+    if implicit:
+        implicit_lines = implicit.splitlines()
+        result.extend(['--------', f'Implicits: {len(implicit_lines)}',
+                       *(_midpoint_roll(line) for line in implicit_lines)])
     if modifiers:
         result.extend(['--------', *modifiers])
     return '\n'.join(result) + '\n'
@@ -308,9 +313,15 @@ def unique_item_text(name, catalog):
     variants = [line.removeprefix('Variant: ') for line in lines if line.startswith('Variant: ')]
     if 'Current' in variants and not any(line.startswith('Selected Variant:') for line in lines):
         lines.insert(3, f'Selected Variant: {variants.index("Current") + 1}')
-    return '\n'.join('{range:0.5}' + line
-                     if re.search(r'\(-?\d+(?:\.\d+)?--?\d+(?:\.\d+)?\)', line)
-                     and '{range:' not in line else line for line in lines)
+    return '\n'.join(_midpoint_roll(line) for line in lines)
+
+
+def _midpoint_roll(line):
+    """Ask PoB to use the midpoint for a catalog range with no supplied roll."""
+    if (re.search(r'\(-?\d+(?:\.\d+)?--?\d+(?:\.\d+)?\)', line)
+            and '{range:' not in line):
+        return '{range:0.5}' + line
+    return line
 
 
 def convert(paths, catalog_path=DEFAULT_CATALOG, map_path=None, tree_version=None,

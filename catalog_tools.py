@@ -29,6 +29,41 @@ def extract_uniques(directory):
     return uniques
 
 
+def _lua_string(value):
+    """Decode the small escape subset used by generated PoB data strings."""
+    escapes = {'n': '\n', 'r': '\r', 't': '\t', '"': '"', '\\': '\\'}
+
+    def replace(match):
+        escaped = match.group(1)
+        if escaped not in escapes:
+            raise ValueError(f'Unsupported Lua string escape: \\{escaped}')
+        return escapes[escaped]
+
+    return re.sub(r'\\(.)', replace, value)
+
+
+def extract_base_implicits(directory):
+    """Read unambiguous base implicits from generated PoB base data."""
+    found, ambiguous = {}, set()
+    block_pattern = re.compile(r'itemBases\["((?:\\.|[^"\\])+)"\]\s*=\s*\{(.*?)\n\}', re.S)
+    implicit_pattern = re.compile(r'\n\s*implicit\s*=\s*"((?:\\.|[^"\\])*)"')
+    for path in sorted(Path(directory).glob('*.lua')):
+        lua = path.read_text(encoding='utf-8')
+        for raw_name, block in block_pattern.findall(lua):
+            match = implicit_pattern.search('\n' + block)
+            if not match:
+                continue
+            name, implicit = _lua_string(raw_name), _lua_string(match.group(1))
+            if name in ambiguous:
+                continue
+            if name in found and found[name] != implicit:
+                del found[name]
+                ambiguous.add(name)
+            else:
+                found[name] = implicit
+    return found
+
+
 def extract(source, version):
     source = Path(source)
     if (source / 'src').is_dir():
@@ -63,9 +98,11 @@ def extract(source, version):
         flask_slot = slots.get(f'Flask1:{index + 2}')
         if flask_slot:
             slots.setdefault(f'Charm1:{index}', flask_slot)
+    bases_directory = source / 'Data' / 'Bases'
     item_bases = set()
-    for path in (source / 'Data' / 'Bases').glob('*.lua'):
-        item_bases.update(re.findall(r'itemBases\["([^"\\n]+)"\]', path.read_text(encoding='utf-8')))
+    for path in bases_directory.glob('*.lua'):
+        item_bases.update(re.findall(r'itemBases\["([^"\n]+)"\]', path.read_text(encoding='utf-8')))
+    base_implicits = extract_base_implicits(bases_directory)
     unique_bases, ambiguous_unique_bases = {}, set()
     for path in (source / 'Data' / 'Uniques').glob('*.lua'):
         text = path.read_text(encoding='utf-8')
@@ -102,6 +139,7 @@ def extract(source, version):
     return {'tree_version': version, 'source': 'PathOfBuildingCommunity/PathOfBuilding-PoE2',
             'passives': nodes, 'gems': gems, 'slots': slots, 'classes': classes,
             'quest_rewards': quest_rewards, 'item_bases': sorted(item_bases),
+            'base_implicits': base_implicits,
             'unique_bases': unique_bases,
             'uniques': extract_uniques(source / 'Data/Uniques')}
 
