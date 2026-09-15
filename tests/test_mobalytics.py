@@ -1,7 +1,7 @@
 import unittest
 
 from converter import encode
-from mobalytics import (MobalyticsImportError, _document_id, _guide_quest_rewards,
+from mobalytics import (MobalyticsImportError, _document_id, _guide_jewels, _guide_quest_rewards,
                         _active_variant_id, _pob2_code, _preloaded_state, _variant_ids, _variant_names, validate_guide_url)
 
 
@@ -54,6 +54,24 @@ class MobalyticsTests(unittest.TestCase):
             'reward': {'slug': 'reward', 'name': 'Beira', 'bakedDescription': '+10% to Cold Resistance',
                        'modifiers': ['+10% to Cold Resistance']},
         }])
+
+    def test_jewels_are_grouped_by_variant_and_socket(self):
+        state = {
+            'widget': {'data': {'buildVariants': {'values': [
+                {'id': 'endgame', 'passiveTree': {'jewels': [{
+                    'nodeSlug': 'node-32763', 'jewelSlug': 'jewel-jewelint',
+                    'isUnique': False,
+                    'prefixSlugs': ['IncreasedEnergyShieldPercent1', ''],
+                    'suffixSlugs': ['JewelCriticalDamage'],
+                }]}}
+            ]}}},
+            'richText': {'groupId': 'jewels', 'id': 'jewel-jewelint', 'label': 'Sapphire'},
+        }
+        self.assertEqual(_guide_jewels(state), {'endgame': [{
+            'node_id': 32763, 'jewel_slug': 'jewel-jewelint',
+            'modifier_slugs': ['IncreasedEnergyShieldPercent1', 'JewelCriticalDamage'],
+            'name': 'Sapphire',
+        }]})
 
     def test_valid_embedded_pob2_code_is_detected_before_build_export(self):
         # Published codes use valid PoB2 XML but need not follow the converter's

@@ -11,7 +11,7 @@
 - Imports multiple local `.build` files and orders campaign, interlude, endgame, high-investment, and mirror stages.
 - Uses an embedded, valid **PoB2 code** from a guide directly when one is published; otherwise imports every public **Mobalytics Build Planner Export** variant. The final code is copied automatically.
 - Converts GGG passive IDs to PoB2 numeric hashes with the bundled 0_5 catalog or a validated alternate map.
-- Preserves active gems, support gems, stage notes, weapon sets, and matching quest-reward selections.
+- Preserves active gems, support gems, stage notes, weapon sets, socketed jewels, and matching quest-reward selections.
 - Creates editable PoB2 equipment suggestions from Mobalytics bases, including their catalogued implicits, named uniques, and supplied modifier lines when the official PoB2 catalog can confirm the item base.
 - Generates XML, a zlib + Base64 import code, and a report. XML/code round-trip and set references are validated before output.
 - Offers Portuguese (Brazil) and English (US) interface text. Translation changes only the application interface, never imported build data.
@@ -57,6 +57,8 @@ Paste a public PoE2 guide URL in the GUI and select **Import guide**. The app fi
 Only successfully validated files are added. A malformed, empty, unavailable, or oversized variant is shown as rejected and never becomes an invented stage. The downloaded files live in a temporary application folder and are deleted when the program closes; the resulting XML, code, and report are saved only where you choose.
 
 The public guide page can also state a selected **quest reward**. Those explicit selections are recorded in the temporary `.build` metadata and translated into PoB2's **Config → Quest Rewards** inputs only when the reward, area, act, and modifier text exactly match the bundled PoB2 0_5 catalog. Rewards that do not match stay in the preserved source JSON and report; they are never guessed. The Mobalytics Build Planner export does not expose combat, enemy, DPS, or general Config settings, so those fields remain at PoB2 defaults for you to adjust.
+
+Jewels selected in each guide variant are recorded with their passive-tree socket and imported into that stage's PoB2 tree. Known jewel modifier slugs use the official PoB2 modifier text with midpoint rolls; unknown modifiers remain identified in the conversion report instead of being guessed.
 
 This integration depends on Mobalytics' public page and export format, so it can require maintenance if they change their site. The conversion after import remains local.
 

@@ -95,10 +95,14 @@ def validate_source(data):
     for key in ('name', 'description', 'notes', 'ascendancy', 'author', 'link', 'class', 'tree_version'):
         if key in data and not isinstance(data[key], str):
             raise ValueError(f'{key} precisa ser texto')
-    for key in ('passives', 'skills', 'inventory_slots'):
+    for key in ('passives', 'skills', 'inventory_slots', 'jewels'):
         if key in data and not isinstance(data[key], list):
             raise ValueError(f'{key} precisa ser uma lista')
-    if not any(data.get(k) for k in ('passives', 'skills', 'inventory_slots', 'description', 'notes')):
+    metadata = data.get('poe2_build_to_pob2')
+    if isinstance(metadata, dict) and 'jewels' in metadata and not isinstance(metadata['jewels'], list):
+        raise ValueError('poe2_build_to_pob2.jewels precisa ser uma lista')
+    if not any(data.get(k) for k in ('passives', 'skills', 'inventory_slots', 'jewels',
+                                     'description', 'notes')) and not source_jewels(data):
         raise ValueError('Build vazia ou sem conteúdo reconhecido')
     for p in data.get('passives', []):
         p = entry(p)
@@ -116,6 +120,13 @@ def validate_source(data):
         for k in ('slot_x', 'slot_y'):
             if type(item.get(k, 0)) is not int or item.get(k, 0) < 0:
                 raise ValueError(f'{k} inválido')
+    for jewel in source_jewels(data):
+        if not isinstance(jewel, dict) or type(jewel.get('node_id')) is not int \
+                or not 0 <= jewel['node_id'] < 65536:
+            raise ValueError('Jewel precisa de node_id entre 0 e 65535')
+        slugs = jewel.get('modifier_slugs', [])
+        if not isinstance(slugs, list) or not all(isinstance(value, str) and value for value in slugs):
+            raise ValueError('modifier_slugs precisa ser uma lista de textos não vazios')
     # Reject XML-invalid control characters anywhere, without silently deleting notes.
     def strings(obj):
         if isinstance(obj, str):
@@ -148,6 +159,15 @@ def _mobalytics_rewards(data):
         return []
     return [row for row in rewards if isinstance(row, dict)
             and isinstance(row.get('quest'), dict) and isinstance(row.get('reward'), dict)]
+
+
+def source_jewels(data):
+    """Read jewels from native or locally-added Mobalytics metadata."""
+    jewels = data.get('jewels')
+    extra = data.get('poe2_build_to_pob2')
+    if jewels is None and isinstance(extra, dict):
+        jewels = extra.get('jewels')
+    return jewels if isinstance(jewels, list) else []
 
 
 def _reward_matches_pob(source, pob):
@@ -301,6 +321,11 @@ def validate_roundtrip(xml, code, expected_stages=None):
         for slot in item.findall('Slot'):
             if slot.get('itemId') != '0' and slot.get('itemId') not in item_ids:
                 raise ValueError('Referência a item inexistente')
+        for socket in tree.findall('Sockets/Socket'):
+            if not re.fullmatch(r'\d+', socket.get('nodeId', '')):
+                raise ValueError('Socket de jewel sem nodeId válido')
+            if socket.get('itemId') not in item_ids:
+                raise ValueError('Socket de jewel referencia item inexistente')
     return root
 
 
@@ -314,6 +339,49 @@ def unique_item_text(name, catalog):
     if 'Current' in variants and not any(line.startswith('Selected Variant:') for line in lines):
         lines.insert(3, f'Selected Variant: {variants.index("Current") + 1}')
     return '\n'.join(_midpoint_roll(line) for line in lines)
+
+
+MOBALYTICS_JEWEL_BASES = {
+    'jewel-fouruniquejewel12-heart-of-the-well': 'Diamond',
+    'jewel-fouruniquejewel4-megalomaniac': 'Diamond',
+    'jewel-fouruniquejewel18-megalomaniac': 'Diamond',
+}
+
+
+def jewel_item_text(jewel, catalog):
+    """Build PoB item text for an exported jewel and report unknown mod slugs."""
+    raw = jewel.get('raw_text')
+    if raw:
+        return raw, []
+    unique_name = jewel.get('unique_name')
+    if isinstance(unique_name, str):
+        known = unique_item_text(unique_name, catalog)
+        if known:
+            return known, []
+    name = jewel.get('name')
+    bases = set(catalog.get('item_bases', []))
+    base = jewel.get('base')
+    if not isinstance(base, str) or base not in bases:
+        base = catalog.get('unique_bases', {}).get(unique_name)
+    if not base and isinstance(name, str) and name in bases:
+        base = name
+    if not base:
+        base = MOBALYTICS_JEWEL_BASES.get(jewel.get('jewel_slug'))
+    if not base or base not in bases:
+        return None, []
+    modifiers = list(jewel.get('modifiers', []))
+    unresolved = []
+    for slug in jewel.get('modifier_slugs', []):
+        mod = catalog.get('item_mods', {}).get(slug)
+        if mod:
+            modifiers.extend(mod['lines'])
+        else:
+            unresolved.append(slug)
+    rarity = 'UNIQUE' if unique_name else 'RARE'
+    display_name = unique_name or 'Mobalytics Jewel'
+    lines = [f'Rarity: {rarity}', display_name, base, 'Item Level: 1']
+    lines.extend(_midpoint_roll(str(line)) for line in modifiers)
+    return '\n'.join(lines), unresolved
 
 
 def _midpoint_roll(line):
@@ -395,7 +463,7 @@ def convert(paths, catalog_path=DEFAULT_CATALOG, map_path=None, tree_version=Non
             stage_title = f'{path.stem} ({suffix})'
         titles.add(stage_title)
         stage = {'file': str(path), 'title': stage_title, 'source': data, 'unmapped_passives': [],
-                 'unmapped_gems': [], 'unmapped_slots': [], 'warnings': []}
+                 'unmapped_gems': [], 'unmapped_slots': [], 'unmapped_jewels': [], 'warnings': []}
         report['stages'].append(stage)
         spec = ET.SubElement(tree, 'Spec', {'title': stage_title, 'treeVersion': version,
             'classId': str(cls['integerId']), 'classInternalId': str(cls['integerId']),
@@ -428,6 +496,34 @@ def convert(paths, catalog_path=DEFAULT_CATALOG, map_path=None, tree_version=Non
             n = ET.SubElement(spec, 'Notes')
             for node, texts in node_notes.items():
                 ET.SubElement(n, 'Note', nodeId=str(node)).text = '\n'.join(texts)
+        sockets = ET.SubElement(spec, 'Sockets')
+        socket_nodes = set()
+        for jewel in source_jewels(data):
+            node = jewel['node_id']
+            label = jewel.get('name') or jewel.get('jewel_slug') or f'node {node}'
+            if node in socket_nodes:
+                raise ConversionError(f'{stage_title}: mais de uma jewel no socket {node}', report)
+            socket_nodes.add(node)
+            if node not in node_ids:
+                stage['unmapped_jewels'].append({'node_id': node, 'jewel': label,
+                                                  'reason': 'socket não alocado'})
+                unresolved = True
+                continue
+            raw_text, unknown_mods = jewel_item_text(jewel, catalog)
+            if not raw_text:
+                stage['unmapped_jewels'].append({'node_id': node, 'jewel': label,
+                                                  'reason': 'base da jewel desconhecida'})
+                unresolved = True
+                continue
+            if not isinstance(raw_text, str) or not re.match(
+                    r'^Rarity: (NORMAL|MAGIC|RARE|UNIQUE)\r?\n', raw_text, re.I):
+                raise ConversionError(f'{stage_title}: raw_text de jewel inválido', report)
+            item_counter += 1
+            ET.SubElement(items, 'Item', id=str(item_counter)).text = raw_text
+            ET.SubElement(sockets, 'Socket', nodeId=str(node), itemId=str(item_counter))
+            if unknown_mods:
+                stage['warnings'].append(
+                    f'{label}: modificadores sem correspondência: {", ".join(unknown_mods)}')
         skillset = ET.SubElement(skills, 'SkillSet', id=str(index), title=stage_title)
         for raw in data.get('skills', []):
             skill = entry(raw)

@@ -14,7 +14,7 @@ TEXT = {
         'add': 'Adicionar arquivos', 'remove': 'Remover', 'up': '↑ Subir', 'down': '↓ Descer', 'sort': 'Ordenar estágios',
         'url': 'Link do guia Mobalytics', 'import_url': 'Importar guia',
         'url_needed': 'Cole um link público do guia Mobalytics.', 'import_error': 'Não foi possível importar o guia',
-        'imported': '{stages} estágios importados de:\n{guide}\nArquivos temporários válidos foram adicionados à lista.\n{rewards} escolha(s) de recompensa foram registradas; as compatíveis serão ativadas em Config → Quest Rewards ao gerar.',
+        'imported': '{stages} estágios importados de:\n{guide}\nArquivos temporários válidos foram adicionados à lista.\n{jewels} jewel(s) e {rewards} escolha(s) de recompensa foram registradas.',
         'import_rejected': '\n\n{count} variante(s) rejeitada(s):\n{details}',
         'direct_pob': '{guide} já possui um código PoB2 válido. Ele foi usado diretamente; nenhum .build foi baixado ou convertido.',
         'direct_saved': 'Código PoB2 original salvo sem conversão.\n{paths}',
@@ -31,7 +31,7 @@ TEXT = {
         'subtitle': 'Import a URL or .build files to create staged trees, skills, items, and a PoB2 code.',
         'url': 'Mobalytics guide URL', 'import_url': 'Import guide',
         'url_needed': 'Paste a public Mobalytics guide URL.', 'import_error': 'Could not import guide',
-        'imported': '{stages} stages imported from:\n{guide}\nValidated temporary files were added to the list.\n{rewards} quest reward choice(s) were recorded; compatible choices will be enabled in Config → Quest Rewards when you create the PoB2.',
+        'imported': '{stages} stages imported from:\n{guide}\nValidated temporary files were added to the list.\n{jewels} jewel(s) and {rewards} quest reward choice(s) were recorded.',
         'import_rejected': '\n\n{count} rejected variant(s):\n{details}',
         'direct_pob': '{guide} already has a valid PoB2 code. It was used directly; no .build files were downloaded or converted.',
         'direct_saved': 'Original PoB2 code saved without conversion.\n{paths}',
@@ -156,7 +156,7 @@ class App:
                                 allow_partial=self.partial.get(), active_path=self.active_file,
                                 flatten_weapon_sets=self.mobalytics_import)
             message = self.t['imported'].format(stages=len(result.files), guide=result.guide_name,
-                                                rewards=result.quest_rewards)
+                                                rewards=result.quest_rewards, jewels=result.jewels)
             if result.rejected:
                 message += self.t['import_rejected'].format(count=len(result.rejected), details='\n'.join(result.rejected))
             self.show_import_code(generated[1], message)

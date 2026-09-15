@@ -41,6 +41,7 @@ class ImportResult:
     quest_rewards: int
     pob_code: str | None = None
     active_file: Path | None = None
+    jewels: int = 0
 
 
 def validate_guide_url(value: str) -> str:
@@ -204,6 +205,61 @@ def _guide_quest_rewards(state) -> list[dict]:
     return []
 
 
+def _guide_jewels(state) -> dict[str, list[dict]]:
+    """Extract each variant's jewel sockets from the guide page state."""
+    labels = {}
+    for value in _walk(state):
+        if value.get("groupId") == "jewels" and isinstance(value.get("id"), str):
+            label = value.get("label")
+            if isinstance(label, str) and label.strip():
+                labels[value["id"]] = label.strip()
+    variants = next((value["values"] for value in _walk(state)
+                     if isinstance(value.get("values"), list)
+                     and any(isinstance(row, dict) and isinstance(row.get("passiveTree"), dict)
+                             for row in value["values"])), [])
+    result = {}
+    for variant in variants:
+        if not isinstance(variant, dict) or not isinstance(variant.get("id"), str):
+            continue
+        passive_tree = variant.get("passiveTree")
+        rows = passive_tree.get("jewels") if isinstance(passive_tree, dict) else None
+        if not isinstance(rows, list):
+            continue
+        jewels = []
+        for row in rows:
+            if not isinstance(row, dict) or not isinstance(row.get("jewelSlug"), str):
+                continue
+            match = re.fullmatch(r"node-(\d+)", str(row.get("nodeSlug", "")))
+            if not match:
+                continue
+            jewel = {
+                "node_id": int(match.group(1)),
+                "jewel_slug": row["jewelSlug"],
+                "modifier_slugs": [slug for key in ("prefixSlugs", "suffixSlugs")
+                                     for slug in row.get(key, [])
+                                     if isinstance(slug, str) and slug],
+            }
+            trade_name = None
+            trade = row.get("poe2TradeRequest")
+            raw_query = trade.get("query") if isinstance(trade, dict) else None
+            try:
+                query = json.loads(raw_query) if isinstance(raw_query, str) else raw_query
+                query = query.get("query") if isinstance(query, dict) else None
+                if isinstance(query, dict) and isinstance(query.get("name"), str):
+                    trade_name = query["name"].strip() or None
+            except json.JSONDecodeError:
+                pass
+            name = trade_name if row.get("isUnique") and trade_name else labels.get(row["jewelSlug"])
+            if name:
+                jewel["name"] = name
+                if row.get("isUnique"):
+                    jewel["unique_name"] = name
+            jewels.append(jewel)
+        if jewels:
+            result[variant["id"]] = jewels
+    return result
+
+
 def _safe_name(value: str, fallback: str) -> str:
     value = re.sub(r'[<>:"/\\|?*\x00-\x1f]', " ", value).strip().rstrip(".")
     return (value[:140] or fallback).strip()
@@ -255,17 +311,20 @@ def import_guide(url: str, destination: str | Path) -> ImportResult:
     active_variant_id = _active_variant_id(url)
     variant_names = _variant_names(response.text, set(variant_ids))
     quest_rewards = _guide_quest_rewards(state)
+    jewels = _guide_jewels(state)
     destination = Path(destination)
     destination.mkdir(parents=True, exist_ok=True)
     files, rejected, used_names, active_file = [], [], set(), None
     for variant_id in variant_ids:
         try:
             data, text = _export_variant(session, url, document_id, variant_id)
-            if quest_rewards:
-                data["poe2_build_to_pob2"] = {
-                    "source": {"provider": "Mobalytics", "guide_url": url},
-                    "quest_rewards": quest_rewards,
-                }
+            if quest_rewards or jewels.get(variant_id):
+                metadata = {"source": {"provider": "Mobalytics", "guide_url": url}}
+                if quest_rewards:
+                    metadata["quest_rewards"] = quest_rewards
+                if jewels.get(variant_id):
+                    metadata["jewels"] = jewels[variant_id]
+                data["poe2_build_to_pob2"] = metadata
                 validate_source(data)
                 text = json.dumps(data, ensure_ascii=False, separators=(",", ":")) + "\n"
             name = _safe_name(variant_names.get(variant_id, data.get("name", "")), f"Variant {variant_id}")
@@ -284,4 +343,5 @@ def import_guide(url: str, destination: str | Path) -> ImportResult:
     if not files:
         detail = "; ".join(rejected) or "no variants returned"
         raise MobalyticsImportError(f"No valid .build files were imported: {detail}")
-    return ImportResult(_guide_name(state, response.text), files, rejected, len(quest_rewards), active_file=active_file)
+    return ImportResult(_guide_name(state, response.text), files, rejected, len(quest_rewards),
+                        active_file=active_file, jewels=sum(map(len, jewels.values())))

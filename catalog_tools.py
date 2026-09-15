@@ -64,6 +64,29 @@ def extract_base_implicits(directory):
     return found
 
 
+def extract_item_mods(directory):
+    """Read generated modifier display lines without executing Lua."""
+    found, ambiguous = {}, set()
+    pattern = re.compile(
+        r'^\s*\["((?:\\.|[^"\\])+)"\]\s*=\s*\{\s*type\s*=\s*"([^"\n]+)",\s*'
+        r'affix\s*=\s*"((?:\\.|[^"\\])*)",\s*(.*?)\s*statOrder\s*=', re.M)
+    for path in sorted(Path(directory).glob('Mod*.lua')):
+        lua = path.read_text(encoding='utf-8')
+        for raw_id, kind, raw_affix, display_part in pattern.findall(lua):
+            lines = [_lua_string(value) for value in
+                     re.findall(r'"((?:\\.|[^"\\])*)"', display_part)]
+            if not lines:
+                continue
+            identifier = _lua_string(raw_id)
+            value = {'type': kind, 'affix': _lua_string(raw_affix), 'lines': lines}
+            if identifier in found and found[identifier] != value:
+                ambiguous.add(identifier)
+            else:
+                found[identifier] = value
+    return {identifier: value for identifier, value in found.items()
+            if identifier not in ambiguous}
+
+
 def extract(source, version):
     source = Path(source)
     if (source / 'src').is_dir():
@@ -140,6 +163,7 @@ def extract(source, version):
             'passives': nodes, 'gems': gems, 'slots': slots, 'classes': classes,
             'quest_rewards': quest_rewards, 'item_bases': sorted(item_bases),
             'base_implicits': base_implicits,
+            'item_mods': extract_item_mods(source / 'Data'),
             'unique_bases': unique_bases,
             'uniques': extract_uniques(source / 'Data/Uniques')}
 

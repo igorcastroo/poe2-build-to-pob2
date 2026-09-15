@@ -7,7 +7,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from converter import (convert, ConversionError, decode, encode, passive_map,
                        stage_key, validate_roundtrip, write_outputs, DEFAULT_CATALOG)
-from catalog_tools import extract_base_implicits, extract_uniques
+from catalog_tools import extract_base_implicits, extract_item_mods, extract_uniques
 
 
 class ConverterTests(unittest.TestCase):
@@ -197,6 +197,41 @@ class ConverterTests(unittest.TestCase):
             'Known': '+(7-10)% to all Elemental Resistances',
             'Multiple': '+1 Prefix\n-1 Suffix',
         })
+
+    def test_item_modifier_extraction(self):
+        (self.base / 'ModJewel.lua').write_text(
+            '["JewelEnergyShield"] = { type = "Prefix", affix = "Shimmering", '
+            '"(10-20)% increased maximum Energy Shield", statOrder = { 1 } },\n',
+            encoding='utf-8')
+        self.assertEqual(extract_item_mods(self.base)['JewelEnergyShield'], {
+            'type': 'Prefix', 'affix': 'Shimmering',
+            'lines': ['(10-20)% increased maximum Energy Shield'],
+        })
+
+    def test_jewel_is_attached_to_its_tree_socket(self):
+        passive = next(key for key in self.catalog['passives'] if key.startswith('jewel_slot'))
+        node = self.catalog['passives'][passive]
+        data = {'name': 'Test', 'ascendancy': 'Monk1', 'passives': [passive],
+                'poe2_build_to_pob2': {'jewels': [{
+                    'node_id': node, 'name': 'Sapphire', 'jewel_slug': 'jewel-jewelint',
+                    'modifier_slugs': ['JewelEnergyShield'],
+                }]}}
+        xml, code, report = convert([self.file('Endgame', data)])
+        root = validate_roundtrip(xml, code)
+        socket = root.find('Tree/Spec/Sockets/Socket')
+        item = root.find(f'Items/Item[@id="{socket.get("itemId")}"]')
+        self.assertEqual(socket.get('nodeId'), str(node))
+        self.assertIn('Rarity: RARE\nMobalytics Jewel\nSapphire', item.text)
+        self.assertIn('{range:0.5}(10-20)% increased maximum Energy Shield', item.text)
+        self.assertEqual(report['stages'][0]['unmapped_jewels'], [])
+
+    def test_jewel_requires_an_allocated_socket(self):
+        path = self.file('Endgame', self.build(jewels=[{
+            'node_id': 32763, 'name': 'Sapphire', 'modifier_slugs': [],
+        }]))
+        with self.assertRaises(ConversionError) as raised:
+            convert([path])
+        self.assertEqual(raised.exception.report['stages'][0]['unmapped_jewels'][0]['node_id'], 32763)
 
     def test_older_catalog_without_uniques_keeps_notes(self):
         self.catalog.pop('uniques', None)
