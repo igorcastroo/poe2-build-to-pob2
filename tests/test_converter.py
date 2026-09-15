@@ -233,6 +233,32 @@ class ConverterTests(unittest.TestCase):
             convert([path])
         self.assertEqual(raised.exception.report['stages'][0]['unmapped_jewels'][0]['node_id'], 32763)
 
+    def test_heart_of_the_well_keeps_selected_mobalytics_modifiers(self):
+        passive = next(key for key, node in self.catalog['passives'].items() if node == 21984)
+        data = {'name': 'Test', 'ascendancy': 'Monk1', 'passives': [passive],
+                'poe2_build_to_pob2': {'jewels': [{
+                    'node_id': 21984,
+                    'name': 'Heart of the Well',
+                    'unique_name': 'Heart of the Well',
+                    'jewel_slug': 'jewel-fouruniquejewel12-heart-of-the-well',
+                    'modifier_slugs': [
+                        'prefix-heart-of-the-well-55',
+                        'prefix-heart-of-the-well-56',
+                        'prefix-heart-of-the-well-70',
+                        'prefix-heart-of-the-well-24',
+                    ],
+                }]}}
+        xml, code, report = convert([self.file('Mid Endgame', data)])
+        item = validate_roundtrip(xml, code).find('Items/Item')
+        for line in (
+                '{range:0.5}Gain (7-13)% of Damage as Extra Chaos Damage',
+                '{range:0.5}Gain (9-15)% of Damage as Extra Cold Damage',
+                '{range:0.5}Recover (1-2)% of maximum Mana on Kill',
+                '{range:0.5}(6-12)% increased Critical Damage Bonus'):
+            self.assertIn(line, item.text)
+        self.assertFalse(any('Heart of the Well' in warning
+                             for warning in report['stages'][0]['warnings']))
+
     def test_older_catalog_without_uniques_keeps_notes(self):
         self.catalog.pop('uniques', None)
         catalog = self.base / 'catalog.json'

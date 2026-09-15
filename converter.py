@@ -347,6 +347,16 @@ MOBALYTICS_JEWEL_BASES = {
     'jewel-fouruniquejewel18-megalomaniac': 'Diamond',
 }
 
+MOBALYTICS_SPECIAL_MODS = {
+    'prefix-heart-of-the-well-20': '(5-10)% increased Stun Threshold',
+    'prefix-heart-of-the-well-24': '(6-12)% increased Critical Damage Bonus',
+    'prefix-heart-of-the-well-31': '(8-16)% increased Mana Cost Efficiency',
+    'prefix-heart-of-the-well-55': 'Gain (7-13)% of Damage as Extra Chaos Damage',
+    'prefix-heart-of-the-well-56': 'Gain (9-15)% of Damage as Extra Cold Damage',
+    'prefix-heart-of-the-well-58': 'Gain (9-15)% of Damage as Extra Lightning Damage',
+    'prefix-heart-of-the-well-70': 'Recover (1-2)% of maximum Mana on Kill',
+}
+
 
 def jewel_item_text(jewel, catalog):
     """Build PoB item text for an exported jewel and report unknown mod slugs."""
@@ -375,6 +385,8 @@ def jewel_item_text(jewel, catalog):
         mod = catalog.get('item_mods', {}).get(slug)
         if mod:
             modifiers.extend(mod['lines'])
+        elif slug in MOBALYTICS_SPECIAL_MODS:
+            modifiers.append(MOBALYTICS_SPECIAL_MODS[slug])
         else:
             unresolved.append(slug)
     rarity = 'UNIQUE' if unique_name else 'RARE'
