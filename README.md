@@ -10,7 +10,7 @@
 
 - Imports multiple local `.build` files and orders campaign, interlude, endgame, high-investment, and mirror stages.
 - Uses an embedded, valid **PoB2 code** from a guide directly when one is published; otherwise imports every public **Mobalytics Build Planner Export** variant. The final code is copied automatically.
-- Converts GGG passive IDs to PoB2 numeric hashes with the bundled 0_5 catalog or a validated alternate map.
+- Uses the 1_0 tree for Mobalytics guides tagged 1.0 and the 0_5 catalog for legacy imports.
 - Preserves active gems, support gems, stage notes, weapon sets, socketed jewels, and matching quest-reward selections.
 - Creates editable PoB2 equipment suggestions from Mobalytics bases, including their catalogued implicits, named uniques, and supplied modifier lines when the official PoB2 catalog can confirm the item base.
 - Generates XML, a zlib + Base64 import code, and a report. XML/code round-trip and set references are validated before output.
@@ -20,7 +20,7 @@ The Windows interface is built with Tkinter; the source requires Python 3.10 or 
 
 ## Windows executable
 
-Open `Build2PoB2.exe`. It is the ready-to-run Windows version and includes Python, Tkinter, the PoB2 0_5 catalog, item bases, and unique-base references. Python is not required.
+Open `Build2PoB2.exe`. It is the ready-to-run Windows version and includes Python, Tkinter, the PoB2 0_5 and 1_0 catalogs, item bases, and unique-base references. Python is not required.
 
 - Local `.build` conversion works offline.
 - A Mobalytics guide URL needs internet access only while its public variants are downloaded.
@@ -56,9 +56,11 @@ Paste a public PoE2 guide URL in the GUI and select **Import guide**. The app fi
 
 Only successfully validated files are added. A malformed, empty, unavailable, or oversized variant is shown as rejected and never becomes an invented stage. The downloaded files live in a temporary application folder and are deleted when the program closes; the resulting XML, code, and report are saved only where you choose.
 
-The public guide page can also state a selected **quest reward**. Those explicit selections are recorded in the temporary `.build` metadata and translated into PoB2's **Config → Quest Rewards** inputs only when the reward, area, act, and modifier text exactly match the bundled PoB2 0_5 catalog. Rewards that do not match stay in the preserved source JSON and report; they are never guessed. The Mobalytics Build Planner export does not expose combat, enemy, DPS, or general Config settings, so those fields remain at PoB2 defaults for you to adjust.
+The public guide page can also state a selected **quest reward**. Those explicit selections are recorded in the temporary `.build` metadata and translated into PoB2's **Config → Quest Rewards** inputs only when the reward, area, act, and modifier text exactly match the selected PoB2 catalog. Rewards that do not match stay in the preserved source JSON and report; they are never guessed. The Mobalytics Build Planner export does not expose combat, enemy, DPS, or general Config settings, so those fields remain at PoB2 defaults for you to adjust.
 
 Jewels selected in each guide variant are recorded with their passive-tree socket and imported into that stage's PoB2 tree. Known jewel modifier slugs use the official PoB2 modifier text with midpoint rolls; unknown modifiers remain identified in the conversion report instead of being guessed.
+
+Tattooed Runes selected on each variant's equipment are imported into the matching PoB2 item sockets, including weapon swaps and repeated runes. The bundled `rune_names.json` maps Mobalytics item slugs to rune names supported by PoB2. An unknown rune or a rune whose equipment item cannot be created is retained in the source notes and listed under `unmapped_runes` in the report.
 
 This integration depends on Mobalytics' public page and export format, so it can require maintenance if they change their site. The conversion after import remains local.
 
@@ -80,9 +82,11 @@ Exit code `0` means success and `2` means failure. Corrupt, empty, wrong-version
 
 ## Passive map and versions
 
-The bundled catalog contains **4,914 passive IDs**, **967 gems**, classes, ascendancies, and inventory slots extracted from the public PoB2 repository for tree **0_5**. Game version **0.5.5** uses this tree identifier, but the presence of an ID in the map does not prove that balance values are identical across patches.
+The **1_0** catalog maps the numeric nodes selected on Mobalytics, including weapon sets and attribute choices. The app flags 12 gems sourced from the [PoB2 development branch](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/blob/dcfa74d121b8c4763270b2524bf000428176a774/src/Data/Gems.lua) that require newer gem data than PoB2 0.25.0.
 
-The map follows the PoB2 association: GGG internal `stringId` → numeric `skill`, equivalent to the passive hash used by PoB. Unknown IDs are **not matched by similar names**. By default, they stop the conversion; `--allow-partial` omits them from active sets while retaining them in the notes and report. The GUI provides the same option and leaves it unchecked initially.
+The legacy catalog contains **4,914 passive IDs**, **967 gems**, classes, ascendancies, and inventory slots extracted from the public PoB2 repository for tree **0_5**. Game version **0.5.5** uses this tree identifier, but the presence of an ID in the map does not prove that balance values are identical across patches.
+
+The map follows the PoB2 association: GGG internal `stringId` → numeric `skill`, equivalent to the passive hash used by PoB. Unknown IDs are **not matched by similar names**. In the CLI, unknown IDs stop conversion by default. `--allow-partial` omits them from active sets while retaining them in the notes and report. The Windows app enables partial conversion by default. Open **Advanced** to change this setting, select a passive map or specify the class.
 
 `--map` accepts the formats below. The supplied map replaces the passive section entirely; there is no silent fallback to the bundled catalog.
 

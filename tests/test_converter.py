@@ -150,6 +150,36 @@ class ConverterTests(unittest.TestCase):
         self.assertIn('Spirit', items[1].text)
         self.assertTrue(all(slot.get('itemId') != '0' for slot in root.findall('Items/ItemSet/Slot')))
 
+    def test_tattooed_runes_are_socketed_in_matching_equipment(self):
+        data = self.build(inventory_slots=[
+            {'inventory_id': 'BodyArmour1', 'additional_text': 'Dastard Armour'},
+            {'inventory_id': 'Weapon2', 'raw_text': 'Rarity: NORMAL\nQuarterstaff\n'},
+        ])
+        data['poe2_build_to_pob2'] = {'runes': [
+            {'inventory_id': 'BodyArmour1', 'slot_x': 0,
+             'rune_slugs': ['soulcore-soulcorecrit', 'soulcore-soulcorecrit']},
+            {'inventory_id': 'Weapon2', 'slot_x': 0,
+             'rune_slugs': ['soulcore-runeenhanceperfect']},
+        ]}
+        xml, code, report = convert([self.file('Endgame', data)])
+        root = validate_roundtrip(xml, code)
+        items = {slot.get('name'): root.find(f'Items/Item[@id="{slot.get("itemId")}"]').text
+                 for slot in root.findall('Items/ItemSet/Slot')}
+        self.assertIn('Sockets: S S\nRune: Soul Core of Ticaba\nRune: Soul Core of Ticaba',
+                      items['Body Armour'])
+        self.assertIn('Sockets: S\nRune: Perfect Iron Rune', items['Weapon 1 Swap'])
+        self.assertEqual(report['stages'][0]['unmapped_runes'], [])
+
+    def test_unknown_tattooed_rune_is_reported(self):
+        data = self.build(inventory_slots=[
+            {'inventory_id': 'Boots1', 'additional_text': 'Vaal Greaves'}])
+        data['poe2_build_to_pob2'] = {'runes': [
+            {'inventory_id': 'Boots1', 'slot_x': 0,
+             'rune_slugs': ['soulcore-not-in-catalog']}]}
+        _, _, report = convert([self.file('Endgame', data)])
+        self.assertEqual(report['stages'][0]['unmapped_runes'][0]['slug'],
+                         'soulcore-not-in-catalog')
+
     def test_prismatic_ring_includes_catalog_base_implicit(self):
         path = self.file('Act 1', self.build(inventory_slots=[
             {'inventory_id': 'Ring1', 'additional_text': 'Prismatic Ring'},

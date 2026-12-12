@@ -1,7 +1,7 @@
 import unittest
 
 from converter import encode
-from mobalytics import (MobalyticsImportError, _document_id, _guide_jewels, _guide_quest_rewards,
+from mobalytics import (MobalyticsImportError, _document_id, _guide_jewels, _guide_runes, _guide_quest_rewards,
                         _active_variant_id, _pob2_code, _preloaded_state, _variant_ids, _variant_names, validate_guide_url)
 
 
@@ -41,6 +41,8 @@ class MobalyticsTests(unittest.TestCase):
         identifier = '1cf48bc7-7deb-494a-ba1d-814fda0b75f4'
         url = 'https://mobalytics.gg/poe-2/builds/example?socket=activeVariantId%2C' + identifier
         self.assertEqual(_active_variant_id(url), identifier)
+        for slug in ('default-variant', '7'):
+            self.assertEqual(_active_variant_id(url.replace(identifier, slug)), slug)
 
     def test_quest_rewards_keep_only_explicit_valid_choices(self):
         state = {'questRewards': {'quests': [
@@ -72,6 +74,26 @@ class MobalyticsTests(unittest.TestCase):
             'modifier_slugs': ['IncreasedEnergyShieldPercent1', 'JewelCriticalDamage'],
             'name': 'Sapphire',
         }]})
+
+    def test_tattooed_runes_follow_variant_and_equipment_slot(self):
+        state = {'buildVariants': {'values': [
+            {'id': 'early', 'equipment': {'body': {'runes': [
+                {'slug': 'soulcore-soulcorecrit'}, {'slug': 'soulcore-soulcorecrit'}]},
+                'mainHand': {'set1': {'runes': None}, 'set2': {'runes': [
+                    {'slug': 'soulcore-runeenhanceperfect'}]}}}},
+            {'id': 'late', 'equipment': {'boots': {'runes': [
+                {'slug': 'soulcore-runespecial9'}]}}},
+        ]}}
+        self.assertEqual(_guide_runes(state), {
+            'early': [
+                {'inventory_id': 'BodyArmour1', 'slot_x': 0,
+                 'rune_slugs': ['soulcore-soulcorecrit', 'soulcore-soulcorecrit']},
+                {'inventory_id': 'Weapon2', 'slot_x': 0,
+                 'rune_slugs': ['soulcore-runeenhanceperfect']},
+            ],
+            'late': [{'inventory_id': 'Boots1', 'slot_x': 0,
+                      'rune_slugs': ['soulcore-runespecial9']}],
+        })
 
     def test_valid_embedded_pob2_code_is_detected_before_build_export(self):
         # Published codes use valid PoB2 XML but need not follow the converter's

@@ -11,7 +11,7 @@ from urllib.parse import parse_qsl, urlparse
 import xml.etree.ElementTree as ET
 
 from curl_cffi import requests
-from converter import MAX_INPUT, decode, validate_source
+from converter import MAX_INPUT, bundled_path, decode, read_json, validate_source
 
 MAX_PAGE = 8 * 1024 * 1024
 MOBALYTICS_HOSTS = {"mobalytics.gg", "www.mobalytics.gg"}
@@ -42,6 +42,8 @@ class ImportResult:
     pob_code: str | None = None
     active_file: Path | None = None
     jewels: int = 0
+    runes: int = 0
+    tree_version: str | None = None
 
 
 def validate_guide_url(value: str) -> str:
@@ -172,8 +174,8 @@ def _variant_names(html: str, ids: set[str]) -> dict[str, str]:
 def _active_variant_id(url: str) -> str | None:
     """Read Mobalytics' public activeVariantId query value, when supplied."""
     for _, value in parse_qsl(urlparse(url).query, keep_blank_values=True):
-        match = re.search(r'(?:^|,)activeVariantId,([0-9a-f-]{36})(?:,|$)', value, re.I)
-        if match and DOCUMENT_ID.fullmatch(match.group(1)):
+        match = re.search(r'(?:^|,)activeVariantId,([a-zA-Z0-9_-]+)(?:,|$)', value)
+        if match:
             return match.group(1)
     return None
 
@@ -236,7 +238,7 @@ def _guide_jewels(state) -> dict[str, list[dict]]:
                 "node_id": int(match.group(1)),
                 "jewel_slug": row["jewelSlug"],
                 "modifier_slugs": [slug for key in ("prefixSlugs", "suffixSlugs")
-                                     for slug in row.get(key, [])
+                                     for slug in (row.get(key) or [])
                                      if isinstance(slug, str) and slug],
             }
             trade_name = None
@@ -257,6 +259,48 @@ def _guide_jewels(state) -> dict[str, list[dict]]:
             jewels.append(jewel)
         if jewels:
             result[variant["id"]] = jewels
+    return result
+
+
+EQUIPMENT_RUNE_SLOTS = {
+    "helmet": "Helm1", "body": "BodyArmour1", "gloves": "Gloves1",
+    "boots": "Boots1", "amulet": "Amulet1", "belt": "Belt1",
+    "leftRing": "Ring1", "rightRing": "Ring2", "extraRing": "Ring3",
+    "mainHand": "Weapon", "offHand": "Offhand",
+}
+
+
+def _guide_runes(state) -> dict[str, list[dict]]:
+    """Read the equipment's Tattooed Runes for each public guide variant."""
+    variants = next((value["values"] for value in _walk(state)
+                     if isinstance(value.get("values"), list)
+                     and any(isinstance(row, dict) and isinstance(row.get("equipment"), dict)
+                             for row in value["values"])), [])
+    result = {}
+    for variant in variants:
+        if not isinstance(variant, dict) or not isinstance(variant.get("id"), str):
+            continue
+        equipment = variant.get("equipment")
+        if not isinstance(equipment, dict):
+            continue
+        rows = []
+        for slot, inventory_id in EQUIPMENT_RUNE_SLOTS.items():
+            value = equipment.get(slot)
+            if inventory_id in ("Weapon", "Offhand"):
+                sets = [(f"{inventory_id}{index}", value.get(f"set{index}"))
+                        for index in (1, 2)] if isinstance(value, dict) else []
+            else:
+                sets = [(inventory_id, value)]
+            for actual_id, item in sets:
+                runes = item.get("runes") if isinstance(item, dict) else None
+                if not isinstance(runes, list):
+                    continue
+                slugs = [rune["slug"] for rune in runes if isinstance(rune, dict)
+                         and isinstance(rune.get("slug"), str) and rune["slug"]]
+                if slugs:
+                    rows.append({"inventory_id": actual_id, "slot_x": 0, "rune_slugs": slugs})
+        if rows:
+            result[variant["id"]] = rows
     return result
 
 
@@ -288,6 +332,34 @@ def _export_variant(session, url: str, document_id: str, variant_id: str):
     return data, text
 
 
+def _apply_current_tree(data, variant, catalog):
+    tree = variant.get("passiveTree") or {}
+    passives = []
+    for key, weapon in (("mainTree", 0), ("ascendancyTree", 0), ("set1Tree", 1), ("set2Tree", 2)):
+        for slug in (tree.get(key) or {}).get("selectedSlugs") or []:
+            if slug not in catalog["passives"]:
+                raise MobalyticsImportError(f"Unknown 1.0 passive: {slug}")
+            passives.append({"id": slug, "weapon_set": weapon})
+    if data.get("passives") and not passives:
+        raise MobalyticsImportError("Missing 1.0 passive tree")
+    data["passives"] = passives
+    data["tree_version"] = "1_0"
+    data["attribute_nodes"] = tree.get("attributeNodes") or []
+    levels = {}
+    for group in (variant.get("skillGems") or {}).get("gems") or []:
+        gem = group.get("activeSkill") or {}
+        levels.setdefault(gem.get("name"), set()).add(gem.get("level"))
+    for skill in data.get("skills", []):
+        if not isinstance(skill, dict):
+            continue
+        name = catalog["gems"].get(skill.get("id"), {}).get("nameSpec")
+        matches = levels.get(name, set())
+        if len(matches) == 1:
+            level = next(iter(matches))
+            if type(level) is int and 1 <= level <= 40:
+                skill.setdefault("level", level)
+
+
 def import_guide(url: str, destination: str | Path) -> ImportResult:
     """Fetch public variants and retain explicit guide reward choices locally."""
     url = validate_guide_url(url)
@@ -308,22 +380,32 @@ def import_guide(url: str, destination: str | Path) -> ImportResult:
     if code:
         return ImportResult(_guide_name(state, response.text), [], [], 0, code)
     document_id, variant_ids = _document_id(state), _variant_ids(state)
+    doc = next((v for v in _walk(state) if v.get("id") == document_id and isinstance(v.get("tags"), dict)), {})
+    current = any(tag.get("groupSlug") == "patch" and re.match(r"^1-0(?:-|$)", tag.get("slug") or "")
+                  for tag in (doc.get("tags") or {}).get("data") or [] if isinstance(tag, dict))
+    catalog = read_json(bundled_path("catalog-1_0.json")) if current else None
+    variants = {v["id"]: v for v in _walk(state) if isinstance(v.get("id"), str) and "passiveTree" in v}
     active_variant_id = _active_variant_id(url)
     variant_names = _variant_names(response.text, set(variant_ids))
     quest_rewards = _guide_quest_rewards(state)
     jewels = _guide_jewels(state)
+    runes = _guide_runes(state)
     destination = Path(destination)
     destination.mkdir(parents=True, exist_ok=True)
     files, rejected, used_names, active_file = [], [], set(), None
     for variant_id in variant_ids:
         try:
             data, text = _export_variant(session, url, document_id, variant_id)
-            if quest_rewards or jewels.get(variant_id):
+            if current:
+                _apply_current_tree(data, variants.get(variant_id, {}), catalog)
+            if current or quest_rewards or jewels.get(variant_id) or runes.get(variant_id):
                 metadata = {"source": {"provider": "Mobalytics", "guide_url": url}}
                 if quest_rewards:
                     metadata["quest_rewards"] = quest_rewards
                 if jewels.get(variant_id):
                     metadata["jewels"] = jewels[variant_id]
+                if runes.get(variant_id):
+                    metadata["runes"] = runes[variant_id]
                 data["poe2_build_to_pob2"] = metadata
                 validate_source(data)
                 text = json.dumps(data, ensure_ascii=False, separators=(",", ":")) + "\n"
@@ -344,4 +426,5 @@ def import_guide(url: str, destination: str | Path) -> ImportResult:
         detail = "; ".join(rejected) or "no variants returned"
         raise MobalyticsImportError(f"No valid .build files were imported: {detail}")
     return ImportResult(_guide_name(state, response.text), files, rejected, len(quest_rewards),
-                        active_file=active_file, jewels=sum(map(len, jewels.values())))
+                        active_file=active_file, tree_version="1_0" if current else None, jewels=sum(map(len, jewels.values())),
+                        runes=sum(len(row["rune_slugs"]) for variant in runes.values() for row in variant))

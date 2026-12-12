@@ -20,6 +20,7 @@ def bundled_path(filename):
 
 
 DEFAULT_CATALOG = bundled_path('catalog-0_5.json')
+RUNE_NAMES = bundled_path('rune_names.json')
 MAX_INPUT = 16 * 1024 * 1024
 
 
@@ -101,6 +102,8 @@ def validate_source(data):
     metadata = data.get('poe2_build_to_pob2')
     if isinstance(metadata, dict) and 'jewels' in metadata and not isinstance(metadata['jewels'], list):
         raise ValueError('poe2_build_to_pob2.jewels precisa ser uma lista')
+    if isinstance(metadata, dict) and 'runes' in metadata and not isinstance(metadata['runes'], list):
+        raise ValueError('poe2_build_to_pob2.runes precisa ser uma lista')
     if not any(data.get(k) for k in ('passives', 'skills', 'inventory_slots', 'jewels',
                                      'description', 'notes')) and not source_jewels(data):
         raise ValueError('Build vazia ou sem conteúdo reconhecido')
@@ -127,6 +130,13 @@ def validate_source(data):
         slugs = jewel.get('modifier_slugs', [])
         if not isinstance(slugs, list) or not all(isinstance(value, str) and value for value in slugs):
             raise ValueError('modifier_slugs precisa ser uma lista de textos não vazios')
+    for row in source_runes(data):
+        if (not isinstance(row, dict) or not isinstance(row.get('inventory_id'), str)
+                or not row['inventory_id'] or type(row.get('slot_x')) is not int
+                or row['slot_x'] < 0 or not isinstance(row.get('rune_slugs'), list)
+                or not row['rune_slugs'] or not all(isinstance(slug, str) and slug
+                                                 for slug in row['rune_slugs'])):
+            raise ValueError('Runa precisa de inventory_id, slot_x e rune_slugs validos')
     # Reject XML-invalid control characters anywhere, without silently deleting notes.
     def strings(obj):
         if isinstance(obj, str):
@@ -168,6 +178,35 @@ def source_jewels(data):
     if jewels is None and isinstance(extra, dict):
         jewels = extra.get('jewels')
     return jewels if isinstance(jewels, list) else []
+
+
+def source_runes(data):
+    """Read optional Mobalytics equipment rune socket metadata."""
+    extra = data.get('poe2_build_to_pob2')
+    runes = extra.get('runes') if isinstance(extra, dict) else None
+    return runes if isinstance(runes, list) else []
+
+
+def item_with_runes(raw_text, names):
+    """Add PoB2 augment sockets to an item while preserving existing item text."""
+    lines = raw_text.splitlines()
+    if any(line.startswith('Rune: ') for line in lines):
+        return raw_text
+    socket_index = next((i for i, line in enumerate(lines) if line.startswith('Sockets: ')), None)
+    if socket_index is None:
+        insertion = next((i + 1 for i, line in enumerate(lines) if line.startswith('Item Level: ')), None)
+        if insertion is None:
+            insertion = next((i for i, line in enumerate(lines) if line.startswith('Implicits: ')),
+                             min(3, len(lines)))
+        lines.insert(insertion, 'Sockets: ' + ' '.join('S' for _ in names))
+        socket_index = insertion
+    else:
+        sockets = lines[socket_index].split(': ', 1)[1].split()
+        if sum(socket == 'S' for socket in sockets) < len(names):
+            sockets.extend('S' for _ in range(len(names) - sockets.count('S')))
+            lines[socket_index] = 'Sockets: ' + ' '.join(sockets)
+    lines[socket_index + 1:socket_index + 1] = [f'Rune: {name}' for name in names]
+    return '\n'.join(lines) + ('\n' if raw_text.endswith('\n') else '')
 
 
 def _reward_matches_pob(source, pob):
@@ -342,6 +381,7 @@ def unique_item_text(name, catalog):
 
 
 MOBALYTICS_JEWEL_BASES = {
+    'emerald': 'Emerald',
     'jewel-fouruniquejewel12-heart-of-the-well': 'Diamond',
     'jewel-fouruniquejewel4-megalomaniac': 'Diamond',
     'jewel-fouruniquejewel18-megalomaniac': 'Diamond',
@@ -408,6 +448,7 @@ def convert(paths, catalog_path=DEFAULT_CATALOG, map_path=None, tree_version=Non
             class_name=None, manual_order=False, allow_partial=False, title='Merged build', active_path=None,
             flatten_weapon_sets=False):
     catalog = read_json(catalog_path)
+    rune_names = catalog.get('runes') or read_json(RUNE_NAMES)
     version = tree_version or catalog['tree_version']
     if version != catalog['tree_version']:
         raise ConversionError('Versão da árvore difere do catálogo; gere um catálogo da versão desejada')
@@ -465,6 +506,7 @@ def convert(paths, catalog_path=DEFAULT_CATALOG, map_path=None, tree_version=Non
     titles = set()
     item_counter = 0
     unresolved = False
+    development_gems = set()
     for index, ((path, data), (cls, asc_id, asc)) in enumerate(zip(stages, resolved), 1):
         if active_path and path == active_path:
             active_index = index
@@ -475,7 +517,8 @@ def convert(paths, catalog_path=DEFAULT_CATALOG, map_path=None, tree_version=Non
             stage_title = f'{path.stem} ({suffix})'
         titles.add(stage_title)
         stage = {'file': str(path), 'title': stage_title, 'source': data, 'unmapped_passives': [],
-                 'unmapped_gems': [], 'unmapped_slots': [], 'unmapped_jewels': [], 'warnings': []}
+                 'unmapped_gems': [], 'unmapped_slots': [], 'unmapped_jewels': [],
+                 'unmapped_runes': [], 'warnings': []}
         report['stages'].append(stage)
         spec = ET.SubElement(tree, 'Spec', {'title': stage_title, 'treeVersion': version,
             'classId': str(cls['integerId']), 'classInternalId': str(cls['integerId']),
@@ -499,6 +542,14 @@ def convert(paths, catalog_path=DEFAULT_CATALOG, map_path=None, tree_version=Non
             if p.get('additional_text'):
                 node_notes.setdefault(node, []).append(str(p['additional_text']))
         spec.set('nodes', ','.join(map(str, sorted(node_ids))))
+        if version == '1_0' and data.get('attribute_nodes'):
+            by_attribute = {'str': [], 'dex': [], 'int': []}
+            for row in data['attribute_nodes']:
+                node = mapping.get(row.get('nodeSlug'))
+                if node in node_ids and row.get('attribute') in by_attribute:
+                    by_attribute[row['attribute']].append(str(node))
+            ET.SubElement(ET.SubElement(spec, 'Overrides'), 'AttributeOverride',
+                          {key + 'Nodes': ','.join(values) for key, values in by_attribute.items()})
         for mode, ids in weapons.items():
             if ids:
                 ET.SubElement(spec, f'WeaponSet{mode}', nodes=','.join(map(str, sorted(ids))))
@@ -550,6 +601,8 @@ def convert(paths, catalog_path=DEFAULT_CATALOG, map_path=None, tree_version=Non
                     continue
                 if group is None:
                     group = ET.SubElement(skillset, 'Skill', enabled='true', mainActiveSkill='1', label=known['nameSpec'])
+                if gem['id'] in catalog.get('development_gem_ids', ()):
+                    development_gems.add(known['nameSpec'])
                 attrs = dict(known, gemId=gem['id'], enabled='true', qualityId='Default')
                 if gem.get('additional_text'):
                     attrs['note'] = str(gem['additional_text'])
@@ -569,6 +622,9 @@ def convert(paths, catalog_path=DEFAULT_CATALOG, map_path=None, tree_version=Non
                 ET.SubElement(group, 'Gem', attrs)
         itemset = ET.SubElement(items, 'ItemSet', id=str(index), title=stage_title, useSecondWeaponSet='false')
         slot_entries = {}
+        runes_by_slot = {(row['inventory_id'], row['slot_x']): row['rune_slugs']
+                         for row in source_runes(data)}
+        attached_runes = set()
         for item in data.get('inventory_slots', []):
             key = f'{item["inventory_id"]}:{item.get("slot_x", 0)}'
             slot = catalog['slots'].get(key) if item.get('slot_y', 0) == 0 else None
@@ -576,6 +632,7 @@ def convert(paths, catalog_path=DEFAULT_CATALOG, map_path=None, tree_version=Non
                 stage['unmapped_slots'].append(key)
                 unresolved = True
                 continue
+            rune_key = (item['inventory_id'], item.get('slot_x', 0))
             hint = '\n'.join(str(item[k]) for k in ('unique_name', 'additional_text') if item.get(k))
             if slot in slot_entries:
                 previous = slot_entries[slot]
@@ -597,14 +654,36 @@ def convert(paths, catalog_path=DEFAULT_CATALOG, map_path=None, tree_version=Non
             if raw_text:
                 if not isinstance(raw_text, str) or not re.match(r'^Rarity: (NORMAL|MAGIC|RARE|UNIQUE)\r?\n', raw_text, re.I):
                     raise ConversionError(f'{stage_title}: raw_text precisa ser texto de item PoB com Rarity', report)
+                if rune_key in runes_by_slot:
+                    attached_runes.add(rune_key)
+                    names = []
+                    for slug in runes_by_slot[rune_key]:
+                        name = rune_names.get(slug)
+                        if name:
+                            names.append(name)
+                        else:
+                            stage['unmapped_runes'].append({'slot': slot, 'slug': slug,
+                                                            'reason': 'runa desconhecida'})
+                            stage['warnings'].append(f'{slot}: runa desconhecida: {slug}')
+                    if names:
+                        raw_text = item_with_runes(raw_text, names)
                 item_counter += 1
                 ET.SubElement(items, 'Item', id=str(item_counter)).text = raw_text
                 slot_el.set('itemId', str(item_counter))
             else:
                 stage['warnings'].append(f'{slot}: apenas sugestão; atributos não disponíveis')
+        for key, slugs in runes_by_slot.items():
+            if key not in attached_runes:
+                for slug in slugs:
+                    stage['unmapped_runes'].append({'slot': f'{key[0]}:{key[1]}', 'slug': slug,
+                                                    'reason': 'item equipado indisponivel'})
+                    stage['warnings'].append(f'{key[0]}: item indisponivel para a runa {slug}')
         stage['mapped_passives'] = len(node_ids)
         notes.extend(['', f'=== {stage_title} ===', json.dumps(data, ensure_ascii=False, indent=2)])
     tree.set('activeSpec', str(active_index))
+    if development_gems:
+        report['development_gems'] = sorted(development_gems)
+        notes.append('These gems require PoB2 data newer than 0.25.0: ' + ', '.join(sorted(development_gems)))
     skills.set('activeSkillSet', str(active_index))
     items.set('activeItemSet', str(active_index))
     if report['skipped']:
