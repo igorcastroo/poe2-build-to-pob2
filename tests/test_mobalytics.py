@@ -2,7 +2,7 @@ import unittest
 
 from converter import encode
 from mobalytics import (MobalyticsImportError, _document_id, _guide_jewels, _guide_runes, _guide_quest_rewards,
-                        _active_variant_id, _pob2_code, _preloaded_state, _variant_ids, _variant_names, validate_guide_url)
+                        _active_variant_id, _covers_variant_skills, _pob2_code, _preloaded_state, _variant_ids, _variant_names, validate_guide_url)
 
 
 class MobalyticsTests(unittest.TestCase):
@@ -94,6 +94,16 @@ class MobalyticsTests(unittest.TestCase):
             'late': [{'inventory_id': 'Boots1', 'slot_x': 0,
                       'rune_slugs': ['soulcore-runespecial9']}],
         })
+
+    def test_embedded_code_must_cover_the_selected_planner_skills(self):
+        code = encode(b'<PathOfBuilding2><Skills activeSkillSet="1"><SkillSet id="1"><Skill>'
+                      b'<Gem nameSpec="Parry"/></Skill></SkillSet></Skills></PathOfBuilding2>')
+        variants = [{"id": key, "skillGems": {"gems": [{"activeSkill": {"name": name}}]}}
+                    for key, name in [("endgame", "Cyclone"), ("other", "Parry")]]
+        state = {"buildVariants": {"values": variants}}
+        self.assertFalse(_covers_variant_skills(code, state, None))
+        self.assertTrue(_covers_variant_skills(code, state, "other"))
+        self.assertTrue(_covers_variant_skills(code, {}, None))
 
     def test_valid_embedded_pob2_code_is_detected_before_build_export(self):
         # Published codes use valid PoB2 XML but need not follow the converter's

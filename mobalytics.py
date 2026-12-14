@@ -130,6 +130,32 @@ def decode_pob2_code(code: str) -> bytes:
     return xml
 
 
+def _covers_variant_skills(code: str, state, selected_id: str | None) -> bool:
+    """Check the published code against the planner tab opened by the link."""
+    for row in _walk(state):
+        variants = row.get("buildVariants")
+        if not isinstance(variants, dict) or not isinstance(variants.get("values"), list):
+            continue
+        for variant in variants["values"]:
+            if not isinstance(variant, dict) or (selected_id and variant.get("id") != selected_id):
+                continue
+            groups = (variant.get("skillGems") or {}).get("gems") or []
+            names = {group["activeSkill"]["name"].strip().casefold() for group in groups
+                     if isinstance(group, dict) and isinstance(group.get("activeSkill"), dict)
+                     and isinstance(group["activeSkill"].get("name"), str) and group["activeSkill"]["name"].strip()}
+            if not names:
+                return True
+            skills = ET.fromstring(decode_pob2_code(code)).find("Skills")
+            if skills is None:
+                return False
+            sets = skills.findall("SkillSet")
+            active = next((item for item in sets if item.get("id") == skills.get("activeSkillSet")), None)
+            source = active if active is not None else (sets[0] if sets else skills)
+            available = {gem.get("nameSpec", "").strip().casefold() for gem in source.findall("Skill/Gem")}
+            return names <= available
+    return True
+
+
 def _guide_name(state, html: str) -> str:
     if state is not None:
         name = next((value.get("name") for value in _walk(state)
@@ -377,7 +403,8 @@ def import_guide(url: str, destination: str | Path) -> ImportResult:
             raise
         return ImportResult(_guide_name(None, response.text), [], [], 0, code)
     code = _pob2_code(state, response.text)
-    if code:
+    active_variant_id = _active_variant_id(url)
+    if code and _covers_variant_skills(code, state, active_variant_id):
         return ImportResult(_guide_name(state, response.text), [], [], 0, code)
     document_id, variant_ids = _document_id(state), _variant_ids(state)
     doc = next((v for v in _walk(state) if v.get("id") == document_id and isinstance(v.get("tags"), dict)), {})
@@ -385,7 +412,7 @@ def import_guide(url: str, destination: str | Path) -> ImportResult:
                   for tag in (doc.get("tags") or {}).get("data") or [] if isinstance(tag, dict))
     catalog = read_json(bundled_path("catalog-1_0.json")) if current else None
     variants = {v["id"]: v for v in _walk(state) if isinstance(v.get("id"), str) and "passiveTree" in v}
-    active_variant_id = _active_variant_id(url)
+    active_variant_id = active_variant_id or variant_ids[0]
     variant_names = _variant_names(response.text, set(variant_ids))
     quest_rewards = _guide_quest_rewards(state)
     jewels = _guide_jewels(state)

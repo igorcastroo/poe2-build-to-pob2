@@ -9,7 +9,7 @@
 ## What it does
 
 - Imports multiple local `.build` files and orders campaign, interlude, endgame, high-investment, and mirror stages.
-- Uses an embedded, valid **PoB2 code** from a guide directly when one is published; otherwise imports every public **Mobalytics Build Planner Export** variant. The final code is copied automatically.
+- Uses an embedded, valid **PoB2 code** from a guide directly when it covers the selected planner variant's active gems; otherwise imports every public **Mobalytics Build Planner Export** variant. The final code is copied automatically.
 - Uses the 1_0 tree for Mobalytics guides tagged 1.0 and the 0_5 catalog for legacy imports.
 - Preserves active gems, support gems, stage notes, weapon sets, socketed jewels, and matching quest-reward selections.
 - Creates editable PoB2 equipment suggestions from Mobalytics bases, including their catalogued implicits, named uniques, and supplied modifier lines when the official PoB2 catalog can confirm the item base.
@@ -24,9 +24,9 @@ Open `Build2PoB2.exe`. It is the ready-to-run Windows version and includes Pytho
 
 - Local `.build` conversion works offline.
 - A Mobalytics guide URL needs internet access only while its public variants are downloaded.
-- **Import guide** uses a published PoB2 code directly when available; otherwise it imports, converts, shows, and copies the PoB2 code in one action.
-- **Create PoB2** additionally saves XML, code, and report to the location you choose; an existing selected output is replaced.
-- The app starts in Portuguese (Brazil). Use the flags at the top to change the visible interface to English (US).
+- **Import guide** uses a published PoB2 code directly when it covers the selected variant's active gems; otherwise it imports, converts, and copies the PoB2 code in one action.
+- **Save PoB2** additionally saves XML, code, and report to the location you choose; an existing selected output is replaced.
+- The app starts in Portuguese (Brazil). Use the language selector at the top to change the visible interface to English (US).
 
 Download the executable and ZIP package from the [latest release](https://github.com/igorcastroo/poe2-build-to-pob2/releases/latest).
 
@@ -36,9 +36,9 @@ Download the executable and ZIP package from the [latest release](https://github
 2. Open **Abrir Conversor.bat**, or run `py converter.py --gui` from a terminal in that folder.
 3. Add local `.build` files, or paste a public `https://mobalytics.gg/poe-2/builds/...` guide URL and select **Import guide**.
 4. Review the stages and move them if necessary. The list order is the final PoB2 order.
-5. The URL workflow automatically creates and copies the import code. For local files, select **Create PoB2** to create and copy the code.
-6. Use **Create PoB2** when you also want saved `.xml`, `.txt`, and `.report.json` files.
-7. In PoB2, select **Import/Export Build ? Import from Code** and paste the copied code.
+5. The URL workflow automatically creates and copies the import code. For local files, select **Save PoB2** to create and copy the code.
+6. Use **Save PoB2** when you also want saved `.xml`, `.txt`, and `.report.json` files.
+7. In PoB2, select **Import/Export Build → Import from Code** and paste the copied code.
 
 The GUI replaces output files after you select their destination. The CLI remains protective and refuses to overwrite an existing prefix. XML can also be placed in the PoB2 builds folder.
 
@@ -52,7 +52,7 @@ End users should download `Build2PoB2.exe` from the latest release.
 
 ## Mobalytics guide URL import
 
-Paste a public PoE2 guide URL in the GUI and select **Import guide**. The app first looks for an embedded PoB2 code. If it decompresses and validates as `PathOfBuilding2`, that original code is copied and can be saved without downloading or converting any `.build` file. Otherwise, the app calls Mobalytics' public **Build Planner Export** endpoint for each variant, then validates every returned `.build` before adding it to the list. No login, cookies, credentials, or Mobalytics account data are read or sent by the application.
+Paste a public PoE2 guide URL in the GUI and select **Import guide**. The app first looks for an embedded PoB2 code. If it decompresses and validates as `PathOfBuilding2` and contains the active gems listed in the selected planner variant, that original code is copied and can be saved without downloading or converting any `.build` file. Otherwise, the app calls Mobalytics' public **Build Planner Export** endpoint for each variant, then validates every returned `.build` before adding it to the list. No login, cookies, credentials, or Mobalytics account data are read or sent by the application.
 
 Only successfully validated files are added. A malformed, empty, unavailable, or oversized variant is shown as rejected and never becomes an invented stage. The downloaded files live in a temporary application folder and are deleted when the program closes; the resulting XML, code, and report are saved only where you choose.
 
@@ -82,7 +82,7 @@ Exit code `0` means success and `2` means failure. Corrupt, empty, wrong-version
 
 ## Passive map and versions
 
-The **1_0** catalog maps the numeric nodes selected on Mobalytics, including weapon sets and attribute choices. The app flags 12 gems sourced from the [PoB2 development branch](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/blob/dcfa74d121b8c4763270b2524bf000428176a774/src/Data/Gems.lua) that require newer gem data than PoB2 0.25.0.
+The **1_0** catalog maps the numeric nodes selected on Mobalytics, including weapon sets and attribute choices. The app flags 277 gems sourced from the [PoB2 development branch](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/blob/3d6df1a6600976d50131baa5698e606f31e51db5/src/Data/Gems.lua) that require newer gem data than PoB2 0.25.0.
 
 The legacy catalog contains **4,914 passive IDs**, **967 gems**, classes, ascendancies, and inventory slots extracted from the public PoB2 repository for tree **0_5**. Game version **0.5.5** uses this tree identifier, but the presence of an ID in the map does not prove that balance values are identical across patches.
 
