@@ -12,6 +12,7 @@ import sys
 import zlib
 from pathlib import Path
 import xml.etree.ElementTree as ET
+from maxroll import missing_jewels
 
 def bundled_path(filename):
     """Locate a bundled resource when running from PyInstaller or source."""
@@ -19,7 +20,13 @@ def bundled_path(filename):
     return base / filename
 
 
-DEFAULT_CATALOG = bundled_path('catalog-0_5.json')
+CATALOGS = {
+    path.stem.removeprefix('catalog-'): path
+    for path in bundled_path('.').glob('catalog-*.json')
+    if re.fullmatch(r'catalog-\d+_\d+', path.stem)
+}
+LATEST_VERSION = max(CATALOGS, key=lambda version: tuple(map(int, version.split('_'))))
+DEFAULT_CATALOG = CATALOGS[LATEST_VERSION]
 RUNE_NAMES = bundled_path('rune_names.json')
 MAX_INPUT = 16 * 1024 * 1024
 
@@ -109,8 +116,8 @@ def validate_source(data):
         raise ValueError('Build vazia ou sem conteúdo reconhecido')
     for p in data.get('passives', []):
         p = entry(p)
-        if type(p.get('weapon_set', 0)) is not int or p.get('weapon_set', 0) not in (0, 1, 2):
-            raise ValueError('weapon_set precisa ser 0, 1 ou 2')
+        if type(p.get('weapon_set', 0)) is not int or p.get('weapon_set', 0) not in (0, 1, 2, 3):
+            raise ValueError('weapon_set precisa ser 0, 1, 2 ou 3')
     for skill in data.get('skills', []):
         skill = entry(skill)
         if not isinstance(skill.get('support_skills', []), list):
@@ -284,13 +291,23 @@ def resolve_class(data, catalog, fallback):
     raise ValueError(f'Classe/ascendência não identificada ({class_name!r}, {asc!r}); informe --class')
 
 
+def guide_base_name(title):
+    """Unwrap Maxroll display tags and attribute hints before exact matching."""
+    while True:
+        wrapper = re.fullmatch(r'<(?:b|m|s|i|rgb\([\d, ]+\))>\{(.+)\}', title)
+        if not wrapper:
+            break
+        title = wrapper.group(1).strip()
+    return re.sub(r'\s+\((?:Str|Dex|Int)(?:/(?:Str|Dex|Int))* Base\)$', '', title)
+
+
 def suggestion_item_text(item, catalog):
     """Render Mobalytics equipment guidance as a safe, editable PoB2 item.
 
     A Build Planner export supplies a base/unique name and numbered modifier
     lines, rather than a complete PoB item copy. We only construct an item
-    when its base is in the bundled PoB2 catalog. Every modifier is copied
-    from the export. PoB2 requires a rare name before the base, so the base is
+    when its base is in the bundled PoB2 catalog. Unrolled priorities stay
+    in the slot notes. PoB2 requires a rare name before the base, so the base is
     repeated as a technical name without adding a Mobalytics label.
     """
     unique = item.get('unique_name')
@@ -300,12 +317,22 @@ def suggestion_item_text(item, catalog):
     if not isinstance(text, str):
         return None
     lines = [line.strip() for line in text.splitlines() if line.strip()]
-    if not lines or lines[0] not in set(catalog.get('item_bases', ())):
+    if not lines:
         return None
-    modifiers = [match.group(1) for line in lines[1:]
-                 if (match := re.fullmatch(r'\d+\.\s+(.+)', line))]
-    result = ['Rarity: RARE', lines[0], lines[0], '--------', 'Item Level: 1']
-    implicit = catalog.get('base_implicits', {}).get(lines[0])
+    base = guide_base_name(lines[0])
+    base = catalog.get('base_aliases', {}).get(base, base)
+    if base not in catalog.get('item_bases', ()):
+        return None
+    modifiers = []
+    for line in lines[1:]:
+        # Maxroll wraps numbered lists in <s>{...}. PoB treats a literal
+        # '#' as a numeric substitution with no value and fails in applyRange.
+        line = line.removeprefix('<s>{').removesuffix('}').strip()
+        match = re.fullmatch(r'\d+\.\s+(.+)', line)
+        if match and not any(char in line for char in '#{}<>'):
+            modifiers.append(match.group(1))
+    result = ['Rarity: RARE', base, base, '--------', 'Item Level: 1']
+    implicit = catalog.get('base_implicits', {}).get(base)
     if implicit:
         implicit_lines = implicit.splitlines()
         result.extend(['--------', f'Implicits: {len(implicit_lines)}',
@@ -430,8 +457,11 @@ def jewel_item_text(jewel, catalog):
         else:
             unresolved.append(slug)
     rarity = 'UNIQUE' if unique_name else 'RARE'
-    display_name = unique_name or 'Mobalytics Jewel'
-    lines = [f'Rarity: {rarity}', display_name, base, 'Item Level: 1']
+    display_name = unique_name or ('Maxroll Jewel' if jewel.get('provider') == 'Maxroll' else 'Mobalytics Jewel')
+    level = jewel.get('ilvl', 1)
+    if type(level) is not int or not 1 <= level <= 100:
+        level = 1
+    lines = [f'Rarity: {rarity}', display_name, base, f'Item Level: {level}']
     lines.extend(_midpoint_roll(str(line)) for line in modifiers)
     return '\n'.join(lines), unresolved
 
@@ -444,9 +474,32 @@ def _midpoint_roll(line):
     return line
 
 
-def convert(paths, catalog_path=DEFAULT_CATALOG, map_path=None, tree_version=None,
+def convert(paths, catalog_path=None, map_path=None, tree_version=None,
             class_name=None, manual_order=False, allow_partial=False, title='Merged build', active_path=None,
-            flatten_weapon_sets=False):
+            flatten_weapon_sets=False, fetch_jewels=True):
+    candidates, skipped = [], []
+    seen = set()
+    for path in paths:
+        path = Path(path).resolve()
+        if path in seen:
+            continue
+        seen.add(path)
+        try:
+            data = read_json(path)
+            validate_source(data)
+            match = re.search(r'\[(\d+)\.(\d+)(?:\.\d+)?\]', path.stem)
+            filename_version = '_'.join(match.groups()) if match else None
+            declared = (data.get('tree_version') or '').replace('.', '_')
+            candidates.append((path, data, declared, filename_version))
+        except (OSError, ValueError, UnicodeError) as exc:
+            skipped.append({'file': str(path), 'reason': str(exc)})
+
+    if catalog_path is None:
+        # Only explicit version information overrides the newest bundled tree.
+        requested = tree_version or next((declared or filename_version
+                                          for _, _, declared, filename_version in candidates
+                                          if (declared or filename_version) in CATALOGS), None)
+        catalog_path = CATALOGS.get(requested, DEFAULT_CATALOG)
     catalog = read_json(catalog_path)
     rune_names = catalog.get('runes') or read_json(RUNE_NAMES)
     version = tree_version or catalog['tree_version']
@@ -457,26 +510,16 @@ def convert(paths, catalog_path=DEFAULT_CATALOG, map_path=None, tree_version=Non
         raise ConversionError('Versão do mapa difere da árvore')
     mapping = passive_map(mapping_data)
     report = {'tree_version': version, 'catalog_source': catalog.get('source'),
-              'catalog_commit': catalog.get('commit'), 'stages': [], 'skipped': [], 'warnings': []}
+              'catalog_commit': catalog.get('commit'), 'stages': [], 'skipped': skipped, 'warnings': []}
     stages = []
-    seen = set()
-    for path in paths:
-        path = Path(path).resolve()
-        if path in seen:
-            continue
-        seen.add(path)
+    for path, data, declared, filename_version in candidates:
         try:
-            data = read_json(path)
-            validate_source(data)
-            # Explicit version metadata, when present, must agree.
-            declared = data.get('tree_version')
-            if declared and declared.replace('.', '_') != version:
+            if declared and declared != version:
                 raise ValueError('Versão explícita da build difere do catálogo')
-            filename_version = re.search(r'\[(\d+)\.(\d+)(?:\.\d+)?\]', path.stem)
-            if filename_version and '_'.join(filename_version.groups()) != version:
+            if filename_version and filename_version != version:
                 raise ValueError('Versão no nome do arquivo difere do catálogo')
             stages.append((path, data))
-        except (OSError, ValueError, UnicodeError) as e:
+        except ValueError as e:
             report['skipped'].append({'file': str(path), 'reason': str(e)})
     if not stages:
         raise ConversionError('Nenhuma build válida; nenhum PoB gerado', report)
@@ -518,7 +561,7 @@ def convert(paths, catalog_path=DEFAULT_CATALOG, map_path=None, tree_version=Non
         titles.add(stage_title)
         stage = {'file': str(path), 'title': stage_title, 'source': data, 'unmapped_passives': [],
                  'unmapped_gems': [], 'unmapped_slots': [], 'unmapped_jewels': [],
-                 'unmapped_runes': [], 'warnings': []}
+                 'unmapped_runes': [], 'import_issues': [], 'warnings': []}
         report['stages'].append(stage)
         spec = ET.SubElement(tree, 'Spec', {'title': stage_title, 'treeVersion': version,
             'classId': str(cls['integerId']), 'classInternalId': str(cls['integerId']),
@@ -527,7 +570,7 @@ def convert(paths, catalog_path=DEFAULT_CATALOG, map_path=None, tree_version=Non
         # A Mobalytics export can include a passive once for the general tree
         # and again for one or both weapon sets.  Those are complementary
         # allocations in PoB2, not competing values for the same node.
-        node_ids, weapons, node_notes = set(), {1: set(), 2: set()}, {}
+        node_ids, weapons, node_notes = set(), {1: set(), 2: set(), 3: set()}, {}
         for p in data.get('passives', []):
             p = entry(p)
             node = mapping.get(p['id'])
@@ -542,7 +585,7 @@ def convert(paths, catalog_path=DEFAULT_CATALOG, map_path=None, tree_version=Non
             if p.get('additional_text'):
                 node_notes.setdefault(node, []).append(str(p['additional_text']))
         spec.set('nodes', ','.join(map(str, sorted(node_ids))))
-        if version == '1_0' and data.get('attribute_nodes'):
+        if version != '0_5' and data.get('attribute_nodes'):
             by_attribute = {'str': [], 'dex': [], 'int': []}
             for row in data['attribute_nodes']:
                 node = mapping.get(row.get('nodeSlug'))
@@ -561,7 +604,17 @@ def convert(paths, catalog_path=DEFAULT_CATALOG, map_path=None, tree_version=Non
                 ET.SubElement(n, 'Note', nodeId=str(node)).text = '\n'.join(texts)
         sockets = ET.SubElement(spec, 'Sockets')
         socket_nodes = set()
-        for jewel in source_jewels(data):
+        jewels = source_jewels(data)
+        stage['maxroll_jewels'] = []
+        if fetch_jewels:
+            empty = {mapping[entry(p)['id']] for p in data.get('passives', [])
+                     if entry(p)['id'].startswith('jewel_slot') and entry(p)['id'] in mapping}
+            empty.difference_update(j['node_id'] for j in jewels)
+            try:
+                stage['maxroll_jewels'] = missing_jewels(data, empty, catalog)
+            except (ImportError, OSError, ValueError, KeyError, TypeError, AttributeError, IndexError, RecursionError):
+                stage['warnings'].append('Maxroll: não foi possível recuperar as joias do guia.')
+        for jewel in jewels + stage['maxroll_jewels']:
             node = jewel['node_id']
             label = jewel.get('name') or jewel.get('jewel_slug') or f'node {node}'
             if node in socket_nodes:
@@ -592,18 +645,23 @@ def convert(paths, catalog_path=DEFAULT_CATALOG, map_path=None, tree_version=Non
             skill = entry(raw)
             group = None
             for j, gem in enumerate([skill] + [entry(v) for v in skill.get('support_skills', [])]):
-                known = catalog['gems'].get(gem['id'])
+                gem_id = catalog.get('gem_aliases', {}).get(gem['id'], gem['id'])
+                known = catalog['gems'].get(gem_id)
                 if not known:
                     stage['unmapped_gems'].append(gem['id'])
+                    stage['import_issues'].append({
+                        'kind': 'support' if j else 'skill', 'id': gem['id'],
+                        'skill': skill['id'], 'omitted_supports': [] if j else [
+                            entry(v)['id'] for v in skill.get('support_skills', [])]})
                     unresolved = True
                     if j == 0:
                         break  # Never create a support-only group for an unknown main skill.
                     continue
                 if group is None:
                     group = ET.SubElement(skillset, 'Skill', enabled='true', mainActiveSkill='1', label=known['nameSpec'])
-                if gem['id'] in catalog.get('development_gem_ids', ()):
+                if gem_id in catalog.get('development_gem_ids', ()):
                     development_gems.add(known['nameSpec'])
-                attrs = dict(known, gemId=gem['id'], enabled='true', qualityId='Default')
+                attrs = dict(known, gemId=gem_id, enabled='true', qualityId='Default')
                 if gem.get('additional_text'):
                     attrs['note'] = str(gem['additional_text'])
                 # .build's level_interval is character availability, NOT gem level.
@@ -630,6 +688,7 @@ def convert(paths, catalog_path=DEFAULT_CATALOG, map_path=None, tree_version=Non
             slot = catalog['slots'].get(key) if item.get('slot_y', 0) == 0 else None
             if not slot:
                 stage['unmapped_slots'].append(key)
+                stage['import_issues'].append({'kind': 'slot', 'id': key})
                 unresolved = True
                 continue
             rune_key = (item['inventory_id'], item.get('slot_x', 0))
@@ -678,6 +737,11 @@ def convert(paths, catalog_path=DEFAULT_CATALOG, map_path=None, tree_version=Non
                     stage['unmapped_runes'].append({'slot': f'{key[0]}:{key[1]}', 'slug': slug,
                                                     'reason': 'item equipado indisponivel'})
                     stage['warnings'].append(f'{key[0]}: item indisponivel para a runa {slug}')
+        for slot, element in slot_entries.items():
+            if element.get('itemId') == '0':
+                hint = element.get('note', '').strip().splitlines()
+                stage['import_issues'].append({'kind': 'item', 'slot': slot,
+                                               'id': guide_base_name(hint[0]) if hint else slot})
         stage['mapped_passives'] = len(node_ids)
         notes.extend(['', f'=== {stage_title} ===', json.dumps(data, ensure_ascii=False, indent=2)])
     tree.set('activeSpec', str(active_index))
@@ -722,7 +786,7 @@ def main(argv=None):
     p = argparse.ArgumentParser(description='Vários .build -> um PoB2, sem dependências externas')
     p.add_argument('files', nargs='*', help='Arquivos, pastas ou padrões *.build')
     p.add_argument('-o', '--output', default='merged', help='Prefixo dos arquivos de saída')
-    p.add_argument('--catalog', default=str(DEFAULT_CATALOG))
+    p.add_argument('--catalog')
     p.add_argument('--map', dest='map_path', help='Mapa JSON de passivas alternativo')
     p.add_argument('--tree-version', help='Deve coincidir com o catálogo, ex.: 0_5')
     p.add_argument('--class', dest='class_name', help='Classe para estágios sem ascendência, ex.: Monk')
@@ -730,11 +794,12 @@ def main(argv=None):
     p.add_argument('--allow-partial', action='store_true', help='Omitir IDs desconhecidos, mantendo relatório e notas')
     p.add_argument('--title', default='Merged build')
     p.add_argument('--gui', action='store_true')
+    p.add_argument('--offline', action='store_true', help='Não consultar joias no Maxroll')
     p.add_argument('--validate', metavar='CODE_TXT', help='Validar código e estrutura XML, sem converter')
     args = p.parse_args(argv)
     if args.gui:
         from gui import launch
-        launch()
+        launch(fetch_jewels=not args.offline)
         return 0
     try:
         if args.validate:
@@ -749,7 +814,7 @@ def main(argv=None):
         if not paths:
             p.error('Selecione arquivos .build ou use --gui')
         result = convert(paths, args.catalog, args.map_path, args.tree_version, args.class_name,
-                         args.keep_order, args.allow_partial, args.title)
+                         args.keep_order, args.allow_partial, args.title, fetch_jewels=not args.offline)
         for path in write_outputs(args.output, *result):
             print(path)
         print(f'{len(result[2]["stages"])} estágios; {len(result[2]["skipped"])} ignorados; round-trip OK.')

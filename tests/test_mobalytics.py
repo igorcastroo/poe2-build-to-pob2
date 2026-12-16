@@ -1,11 +1,15 @@
 import unittest
 
 from converter import encode
-from mobalytics import (MobalyticsImportError, _document_id, _guide_jewels, _guide_runes, _guide_quest_rewards,
+from mobalytics import (_guide_tree_version, MobalyticsImportError, _document_id, _guide_jewels, _guide_runes, _guide_quest_rewards,
                         _active_variant_id, _covers_variant_skills, _pob2_code, _preloaded_state, _variant_ids, _variant_names, validate_guide_url)
 
 
 class MobalyticsTests(unittest.TestCase):
+    def test_guide_tree_defaults_to_latest_unless_tagged(self):
+        self.assertEqual(_guide_tree_version([]), '1_0')
+        self.assertEqual(_guide_tree_version([{'groupSlug': 'patch', 'slug': '0-5-5'}]), '0_5')
+
     def test_url_must_be_public_poe2_guide(self):
         url = 'https://mobalytics.gg/poe-2/builds/example-guide?foo=bar'
         self.assertEqual(validate_guide_url(url), url)

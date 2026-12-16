@@ -2,6 +2,7 @@ import json
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -66,6 +67,56 @@ class ConverterTests(unittest.TestCase):
         with self.assertRaises(ConversionError):
             convert([empty, corrupt])
 
+    def test_cyclone_renamed_weapon_and_modifiers(self):
+        data = self.build(inventory_slots=[{'inventory_id': 'Weapon1', 'additional_text':
+            'Keen Greatsword\n1. 40% increased Physical Damage\n2. Adds 1 to 4 Physical Damage'}])
+        xml, code, report = convert([self.file('Cyclone', data)])
+        root = validate_roundtrip(xml, code)
+        slot = root.find('Items/ItemSet/Slot')
+        self.assertEqual(slot.get('name'), 'Weapon 1')
+        item = root.find(f"Items/Item[@id='{slot.get('itemId')}']")
+        self.assertEqual(item.text.splitlines()[2], 'Arming Longsword')
+        self.assertIn('40% increased Physical Damage\nAdds 1 to 4 Physical Damage', item.text)
+        self.assertIn('Keen Greatsword', slot.get('note'))
+        self.assertFalse(report['stages'][0]['import_issues'])
+
+    def test_gem_metadata_keys_and_obsolete_game_ids_resolve_to_live_variants(self):
+        prefix = 'Metadata/Items/Gems/'
+        skill = {'id': prefix + 'SkillGemSwordEviscerate', 'level': 17, 'quality': 15,
+                 'support_skills': [prefix + 'SkillGemRapidAttacksSupportTwo',
+                                    prefix + 'SupportGemColdPenetration']}
+        xml, code, _ = convert([self.file('Gems', self.build(skills=[skill]))])
+        gems = validate_roundtrip(xml, code).findall('Skills/SkillSet/Skill/Gem')
+        self.assertEqual([(g.get('gemId'), g.get('variantId')) for g in gems], [
+            (prefix + 'SkillGemEviscerate', 'SwordEviscerate'),
+            (prefix + 'SupportGemMartialTempoTwo', 'RapidAttacksSupportTwo'),
+            (prefix + 'SupportGemElementalPenetration', 'ElementalPenetrationSupport')])
+        self.assertEqual((gems[0].get('level'), gems[0].get('quality')), ('17', '15'))
+
+    def test_unknown_active_never_orphans_support_and_unknown_support_keeps_siblings(self):
+        active = 'Metadata/Items/Gem/SkillGemExplosiveGrenade'
+        support = 'Metadata/Items/Gems/SupportGemMobility'
+        path = self.file('Grenade', self.build(skills=[
+            {'id': 'UnknownSkill', 'support_skills': [support]},
+            {'id': active, 'support_skills': ['UnknownSupport', support]}],
+            inventory_slots=[{'inventory_id': 'Weapon1', 'additional_text': 'Unknown Crossbow'}]))
+        with self.assertRaises(ConversionError):
+            convert([path])
+        xml, code, report = convert([path], allow_partial=True)
+        groups = validate_roundtrip(xml, code).findall('Skills/SkillSet/Skill')
+        self.assertEqual([[g.get('gemId') for g in group] for group in groups], [[active, support]])
+        issues = report['stages'][0]['import_issues']
+        self.assertEqual([row['kind'] for row in issues], ['skill', 'support', 'item'])
+        self.assertEqual(issues[0]['omitted_supports'], [support])
+        self.assertEqual(issues[1]['skill'], active)
+        self.assertEqual(issues[2]['slot'], 'Weapon 1')
+
+    def test_catalog_aliases_have_live_targets_and_do_not_shadow_current_ids(self):
+        for aliases, live in [('gem_aliases', 'gems'), ('base_aliases', 'item_bases')]:
+            keys = self.catalog[aliases]
+            self.assertFalse(set(keys) & set(self.catalog[live]))
+            self.assertFalse(set(keys.values()) - set(self.catalog[live]))
+
     def test_unmapped_is_strict(self):
         path = self.file('Act 1', {'passives': ['invented'], 'ascendancy': 'Monk1'})
         with self.assertRaises(ConversionError) as cm:
@@ -107,7 +158,8 @@ class ConverterTests(unittest.TestCase):
         self.assertEqual(spec.find('WeaponSet2').get('nodes'), node)
 
     def test_flatten_weapon_sets_keeps_all_nodes_in_the_main_tree(self):
-        other = next(key for key in self.catalog['passives'] if key != self.passive)
+        other = next(key for key, node in self.catalog['passives'].items()
+                     if node != self.catalog['passives'][self.passive])
         path = self.file('Act 1', {'ascendancy': 'Monk1', 'passives': [
             {'id': self.passive}, {'id': other, 'weapon_set': 1},
         ]})
@@ -180,6 +232,63 @@ class ConverterTests(unittest.TestCase):
         self.assertEqual(report['stages'][0]['unmapped_runes'][0]['slug'],
                          'soulcore-not-in-catalog')
 
+    def test_maxroll_recovers_only_the_missing_allocated_jewel(self):
+        link = 'https://maxroll.gg/poe2/planner/test1234'
+        data = {'name': 'Guide - Variant', 'link': link, 'ascendancy': 'Duelist1',
+                'passives': ['jewel_slot1986']}
+        path = self.file('Guide', data)
+        tree = {'active': 0, 'variants': [{'jewels': {'11753': 132, '9999': 133}}]}
+        planner = {'profiles': [{'name': 'Variant', 'ascendancy': 'Duelist1', 'passives': tree}],
+                   'items': {'132': {'rarity': 'rare', 'ilvl': 100, 'base': 'Metadata/Items/Jewels/JewelStr',
+                                     'mods': {'explicit': {'JewelArmour': {'armour': 18}}}}}}
+        with patch('maxroll.planner_profile', return_value=('Guide', planner)) as fetch:
+            xml, code, report = convert([path])
+            fetch.assert_called_once_with('test1234')
+            root = validate_roundtrip(xml, code)
+            self.assertEqual(root.find('Tree/Spec/Sockets/Socket').attrib, {'nodeId': '11753', 'itemId': '1'})
+            self.assertIn('Ruby\nItem Level: 100\n18% increased Armour', root.find('Items/Item').text)
+            fetch.reset_mock()
+            data['jewels'] = report['stages'][0]['maxroll_jewels']
+            convert([self.file('Embedded', data)])
+            convert([path], fetch_jewels=False)
+            fetch.assert_not_called()
+            fetch.side_effect = ValueError('offline')
+            self.assertIn('Maxroll', convert([path])[2]['stages'][0]['warnings'][0])
+
+    def test_maxroll_equipment_labels_and_weapon_sets(self):
+        bases = {'Helm1': 'Imperial Greathelm', 'Gloves1': 'Massive Mitts',
+                 'BodyArmour1': 'Warlord Cuirass', 'Boots1': 'Tasalian Greaves'}
+        slots = [{'inventory_id': slot, 'additional_text':
+                  '<rgb(200, 103, 110)>{<b>{<m>{' + base + ' (Str Base)}}}\n1. # to maximum Life'}
+                 for slot, base in bases.items()]
+        for hand in ('Weapon', 'Offhand'):
+            slots.append({'inventory_id': hand + '1', 'additional_text': 'Greatsword (Str/Dex Base)'})
+            slots.append({'inventory_id': hand + '2', 'unique_name': 'Greentusk'})
+        path = self.file('Eviscerate', {'ascendancy': 'Duelist1', 'inventory_slots': slots})
+        xml, code, _ = convert([path])
+        root = validate_roundtrip(xml, code)
+        items = {i.get('id'): i.text for i in root.findall('Items/Item')}
+        equipped = {slot.get('name'): items[slot.get('itemId')] for slot in root.findall('Items/ItemSet/Slot')}
+        self.assertEqual(len(items), 8)
+        for slot, base in bases.items():
+            self.assertEqual(equipped[self.catalog['slots'][slot + ':0']].splitlines()[2], base)
+        for hand in ('Weapon 1', 'Weapon 2'):
+            self.assertIn('\nGreatsword\n', equipped[hand])
+            self.assertIn('Greentusk\nSanctuary Sword\nImplicits: 2', equipped[hand + ' Swap'])
+        self.assertNotIn('#', ''.join(items.values()))
+
+    def test_unrolled_stat_priorities_stay_in_notes(self):
+        hint = ('Plate Belt\n<b>{<m>{Stat Priority}}\n<s>{1. +18 to Armour\n'
+                '2. # to maximum Life\n3. #% to Fire Resistance\n4. +9% to Cold Resistance}')
+        path = self.file('Eviscerate', self.build(inventory_slots=[
+            {'inventory_id': 'Belt1', 'additional_text': hint}]))
+        xml, code, _ = convert([path])
+        root = validate_roundtrip(xml, code)
+        item = root.find('Items/Item').text
+        self.assertNotIn('#', item)
+        self.assertIn('+18 to Armour\n+9% to Cold Resistance\n', item)
+        self.assertEqual(root.find('Items/ItemSet/Slot').get('note'), hint)
+
     def test_prismatic_ring_includes_catalog_base_implicit(self):
         path = self.file('Act 1', self.build(inventory_slots=[
             {'inventory_id': 'Ring1', 'additional_text': 'Prismatic Ring'},
@@ -217,6 +326,12 @@ class ConverterTests(unittest.TestCase):
         self.assertEqual(extract_uniques(self.base),
                          {'Known': 'Rarity: UNIQUE\nKnown\nBase\n+(10-20) to maximum Life'})
 
+    def test_installed_item_base_uses_display_name(self):
+        (self.base / 'bases.lua').write_text(
+            'itemBases["Metadata/Items/Test"] = {\n name = "Test Base",\n implicit = "+10 to Life",\n}\n',
+            encoding='utf-8')
+        self.assertEqual(extract_base_implicits(self.base), {'Test Base': '+10 to Life'})
+
     def test_base_implicit_extraction_ignores_ambiguous_names(self):
         (self.base / 'bases.lua').write_text(
             'itemBases["Known"] = {\n implicit = "+(7-10)% to all Elemental Resistances",\n}\n'
@@ -252,7 +367,7 @@ class ConverterTests(unittest.TestCase):
         item = root.find(f'Items/Item[@id="{socket.get("itemId")}"]')
         self.assertEqual(socket.get('nodeId'), str(node))
         self.assertIn('Rarity: RARE\nMobalytics Jewel\nSapphire', item.text)
-        self.assertIn('{range:0.5}(10-20)% increased maximum Energy Shield', item.text)
+        self.assertIn('{range:0.5}(12-18)% increased maximum Energy Shield', item.text)
         self.assertEqual(report['stages'][0]['unmapped_jewels'], [])
 
     def test_jewel_requires_an_allocated_socket(self):
@@ -345,6 +460,40 @@ class ConverterTests(unittest.TestCase):
         overwritten = write_outputs(self.base / 'merged', *result, overwrite=True)
         self.assertEqual(overwritten, paths)
         self.assertEqual(overwritten[0].read_bytes(), result[0])
+
+    def test_local_duelist_export_with_three_sets_and_charms(self):
+        path = self.file('Eviscerate', {
+            'ascendancy': 'Duelist1',
+            'passives': [
+                {'id': 'AscendancyDuelist1Style1Choice1Small2'},
+                {'id': 'projectiles18', 'weapon_set': 3},
+                {'id': 'node-32764', 'weapon_set': 2},
+            ],
+            'inventory_slots': [{'inventory_id': 'Trinket1', 'slot_x': x}
+                                for x in (2, 3, 4)],
+        })
+        xml, code, report = convert([path])
+        root = validate_roundtrip(xml, code, 1)
+        self.assertEqual(report['tree_version'], '1_0')
+        self.assertFalse(report['partial'])
+        self.assertEqual(root.find('Tree/Spec/WeaponSet3').get('nodes'), '59915')
+        self.assertEqual(root.find('Tree/Spec/WeaponSet2').get('nodes'), '32764')
+        self.assertEqual({s.get('name') for s in root.findall('Items/ItemSet/Slot')},
+                         {'Charm 1', 'Charm 2', 'Charm 3'})
+
+    def test_invalid_fourth_set_is_rejected(self):
+        path = self.file('invalid', {'ascendancy': 'Duelist1',
+                                    'passives': [{'id': 'projectiles18', 'weapon_set': 4}]})
+        with self.assertRaises(ConversionError) as caught:
+            convert([path])
+        self.assertIn('weapon_set', caught.exception.report['skipped'][0]['reason'])
+
+    def test_unversioned_monk_uses_latest_and_legacy_remains_selectable(self):
+        path = self.file('Monk', {'ascendancy': 'Monk1', 'description': 'test'})
+        self.assertEqual(convert([path])[2]['tree_version'], '1_0')
+        self.assertEqual(convert([path], tree_version='0_5')[2]['tree_version'], '0_5')
+        legacy = self.file('Monk [0.5.5]', {'ascendancy': 'Monk1', 'description': 'test'})
+        self.assertEqual(convert([legacy])[2]['tree_version'], '0_5')
 
     def test_wrong_version(self):
         with self.assertRaises(ConversionError):

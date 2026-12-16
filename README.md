@@ -10,7 +10,7 @@
 
 - Imports multiple local `.build` files and orders campaign, interlude, endgame, high-investment, and mirror stages.
 - Uses an embedded, valid **PoB2 code** from a guide directly when it covers the selected planner variant's active gems; otherwise imports every public **Mobalytics Build Planner Export** variant. The final code is copied automatically.
-- Uses the 1_0 tree for Mobalytics guides tagged 1.0 and the 0_5 catalog for legacy imports.
+- Defaults to the newest bundled tree (currently 1_0) for local files and Mobalytics guides. Explicit version tags and CLI overrides still select the matching catalog.
 - Preserves active gems, support gems, stage notes, weapon sets, socketed jewels, and matching quest-reward selections.
 - Creates editable PoB2 equipment suggestions from Mobalytics bases, including their catalogued implicits, named uniques, and supplied modifier lines when the official PoB2 catalog can confirm the item base.
 - Generates XML, a zlib + Base64 import code, and a report. XML/code round-trip and set references are validated before output.
@@ -22,7 +22,7 @@ The Windows interface is built with Tkinter; the source requires Python 3.10 or 
 
 Open `Build2PoB2.exe`. It is the ready-to-run Windows version and includes Python, Tkinter, the PoB2 0_5 and 1_0 catalogs, item bases, and unique-base references. Python is not required.
 
-- Local `.build` conversion works offline.
+- Local files work offline. For empty jewel sockets in Maxroll exports, the converter requests the linked planner from maxroll.gg and matches the guide, profile, ascendancy and allocated socket. It sends only the planner URL. Disable this lookup in **Advanced** or use `--offline`. Existing jewel data takes priority.
 - A Mobalytics guide URL needs internet access only while its public variants are downloaded.
 - **Import guide** uses a published PoB2 code directly when it covers the selected variant's active gems; otherwise it imports, converts, and copies the PoB2 code in one action.
 - **Save PoB2** additionally saves XML, code, and report to the location you choose; an existing selected output is replaced.
@@ -36,7 +36,7 @@ Download the executable and ZIP package from the [latest release](https://github
 2. Open **Abrir Conversor.bat**, or run `py converter.py --gui` from a terminal in that folder.
 3. Add local `.build` files, or paste a public `https://mobalytics.gg/poe-2/builds/...` guide URL and select **Import guide**.
 4. Review the stages and move them if necessary. The list order is the final PoB2 order.
-5. The URL workflow automatically creates and copies the import code. For local files, select **Save PoB2** to create and copy the code.
+5. Adding local files or importing a guide automatically copies the PoB2 code. After changing stages or options, select **Copy code** to regenerate it without saving.
 6. Use **Save PoB2** when you also want saved `.xml`, `.txt`, and `.report.json` files.
 7. In PoB2, select **Import/Export Build → Import from Code** and paste the copied code.
 
@@ -82,7 +82,13 @@ Exit code `0` means success and `2` means failure. Corrupt, empty, wrong-version
 
 ## Passive map and versions
 
-The **1_0** catalog maps the numeric nodes selected on Mobalytics, including weapon sets and attribute choices. The app flags 277 gems sourced from the [PoB2 development branch](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/blob/3d6df1a6600976d50131baa5698e606f31e51db5/src/Data/Gems.lua) that require newer gem data than PoB2 0.25.0.
+The **1_0** catalog uses PoB2 0.26.0 data with 5,422 passive nodes and 1,243 live gem entries. It maps alternate metadata IDs to the game IDs that PoB loads. Four old game IDs share Lua keys with later entries for the same effect. The catalog keeps these as aliases. Greentusk uses the Maxroll guide template alongside the PoB2 unique items.
+
+To check complete 1.0 builds against the Windows PoB2 engine, use a trusted installation and the matching upstream source folder containing HeadlessWrapper.lua and _SimpleGraphic.def.lua. The checker runs in a temporary directory and requires every declared equipment slot to be filled. It checks item bases, socketed jewels, gem identities, variants, levels and quality after loading. It does not measure DPS or verify that every modifier is implemented.
+
+```powershell
+python tests/check_pob.py "C:\PoB2" "C:\PoB2-source\src" build.xml
+```
 
 The legacy catalog contains **4,914 passive IDs**, **967 gems**, classes, ascendancies, and inventory slots extracted from the public PoB2 repository for tree **0_5**. Game version **0.5.5** uses this tree identifier, but the presence of an ID in the map does not prove that balance values are identical across patches.
 

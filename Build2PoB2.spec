@@ -5,7 +5,7 @@ a = Analysis(
     ['gui.py'],
     pathex=[],
     binaries=[],
-    datas=[('catalog-0_5.json', '.'), ('catalog-1_0.json', '.'), ('rune_names.json', '.'), ('assets/app-icon.ico', 'assets')],
+    datas=[('catalog-[0-9]*_[0-9]*.json', '.'), ('rune_names.json', '.'), ('assets/app-icon.ico', 'assets'), ('assets/app-icon.png', 'assets')],
     hiddenimports=['curl_cffi', 'curl_cffi.requests'],
     hookspath=[],
     hooksconfig={},

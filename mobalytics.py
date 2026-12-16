@@ -11,7 +11,7 @@ from urllib.parse import parse_qsl, urlparse
 import xml.etree.ElementTree as ET
 
 from curl_cffi import requests
-from converter import MAX_INPUT, bundled_path, decode, read_json, validate_source
+from converter import CATALOGS, LATEST_VERSION, MAX_INPUT, decode, read_json, validate_source
 
 MAX_PAGE = 8 * 1024 * 1024
 MOBALYTICS_HOSTS = {"mobalytics.gg", "www.mobalytics.gg"}
@@ -361,15 +361,14 @@ def _export_variant(session, url: str, document_id: str, variant_id: str):
 def _apply_current_tree(data, variant, catalog):
     tree = variant.get("passiveTree") or {}
     passives = []
-    for key, weapon in (("mainTree", 0), ("ascendancyTree", 0), ("set1Tree", 1), ("set2Tree", 2)):
+    for key, weapon in (("mainTree", 0), ("ascendancyTree", 0), ("set1Tree", 1), ("set2Tree", 2), ("set3Tree", 3)):
         for slug in (tree.get(key) or {}).get("selectedSlugs") or []:
             if slug not in catalog["passives"]:
-                raise MobalyticsImportError(f"Unknown 1.0 passive: {slug}")
+                raise MobalyticsImportError(f"Unknown passive: {slug}")
             passives.append({"id": slug, "weapon_set": weapon})
-    if data.get("passives") and not passives:
-        raise MobalyticsImportError("Missing 1.0 passive tree")
-    data["passives"] = passives
-    data["tree_version"] = "1_0"
+    if passives:
+        data["passives"] = passives
+    data.setdefault("tree_version", catalog["tree_version"])
     data["attribute_nodes"] = tree.get("attributeNodes") or []
     levels = {}
     for group in (variant.get("skillGems") or {}).get("gems") or []:
@@ -378,12 +377,22 @@ def _apply_current_tree(data, variant, catalog):
     for skill in data.get("skills", []):
         if not isinstance(skill, dict):
             continue
-        name = catalog["gems"].get(skill.get("id"), {}).get("nameSpec")
+        gem_id = catalog.get("gem_aliases", {}).get(skill.get("id"), skill.get("id"))
+        name = catalog["gems"].get(gem_id, {}).get("nameSpec")
         matches = levels.get(name, set())
         if len(matches) == 1:
             level = next(iter(matches))
             if type(level) is int and 1 <= level <= 40:
                 skill.setdefault("level", level)
+
+
+def _guide_tree_version(tags):
+    for tag in tags:
+        if isinstance(tag, dict) and tag.get("groupSlug") == "patch":
+            match = re.match(r"^(\d+)-(\d+)(?:-|$)", tag.get("slug") or "")
+            if match and "_".join(match.groups()) in CATALOGS:
+                return "_".join(match.groups())
+    return LATEST_VERSION
 
 
 def import_guide(url: str, destination: str | Path) -> ImportResult:
@@ -408,9 +417,8 @@ def import_guide(url: str, destination: str | Path) -> ImportResult:
         return ImportResult(_guide_name(state, response.text), [], [], 0, code)
     document_id, variant_ids = _document_id(state), _variant_ids(state)
     doc = next((v for v in _walk(state) if v.get("id") == document_id and isinstance(v.get("tags"), dict)), {})
-    current = any(tag.get("groupSlug") == "patch" and re.match(r"^1-0(?:-|$)", tag.get("slug") or "")
-                  for tag in (doc.get("tags") or {}).get("data") or [] if isinstance(tag, dict))
-    catalog = read_json(bundled_path("catalog-1_0.json")) if current else None
+    version = _guide_tree_version((doc.get("tags") or {}).get("data") or [])
+    catalog = read_json(CATALOGS[version]) if version != "0_5" else None
     variants = {v["id"]: v for v in _walk(state) if isinstance(v.get("id"), str) and "passiveTree" in v}
     active_variant_id = active_variant_id or variant_ids[0]
     variant_names = _variant_names(response.text, set(variant_ids))
@@ -423,9 +431,10 @@ def import_guide(url: str, destination: str | Path) -> ImportResult:
     for variant_id in variant_ids:
         try:
             data, text = _export_variant(session, url, document_id, variant_id)
-            if current:
+            if catalog:
                 _apply_current_tree(data, variants.get(variant_id, {}), catalog)
-            if current or quest_rewards or jewels.get(variant_id) or runes.get(variant_id):
+            data.setdefault("tree_version", version)
+            if catalog or quest_rewards or jewels.get(variant_id) or runes.get(variant_id):
                 metadata = {"source": {"provider": "Mobalytics", "guide_url": url}}
                 if quest_rewards:
                     metadata["quest_rewards"] = quest_rewards
@@ -434,8 +443,8 @@ def import_guide(url: str, destination: str | Path) -> ImportResult:
                 if runes.get(variant_id):
                     metadata["runes"] = runes[variant_id]
                 data["poe2_build_to_pob2"] = metadata
-                validate_source(data)
-                text = json.dumps(data, ensure_ascii=False, separators=(",", ":")) + "\n"
+            validate_source(data)
+            text = json.dumps(data, ensure_ascii=False, separators=(",", ":")) + "\n"
             name = _safe_name(variant_names.get(variant_id, data.get("name", "")), f"Variant {variant_id}")
             candidate, suffix = name, 2
             while candidate.casefold() in used_names:
@@ -453,5 +462,5 @@ def import_guide(url: str, destination: str | Path) -> ImportResult:
         detail = "; ".join(rejected) or "no variants returned"
         raise MobalyticsImportError(f"No valid .build files were imported: {detail}")
     return ImportResult(_guide_name(state, response.text), files, rejected, len(quest_rewards),
-                        active_file=active_file, tree_version="1_0" if current else None, jewels=sum(map(len, jewels.values())),
+                        active_file=active_file, tree_version=version, jewels=sum(map(len, jewels.values())),
                         runes=sum(len(row["rune_slugs"]) for variant in runes.values() for row in variant))
