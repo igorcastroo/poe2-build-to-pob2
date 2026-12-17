@@ -84,13 +84,14 @@ class ConverterTests(unittest.TestCase):
         prefix = 'Metadata/Items/Gems/'
         skill = {'id': prefix + 'SkillGemSwordEviscerate', 'level': 17, 'quality': 15,
                  'support_skills': [prefix + 'SkillGemRapidAttacksSupportTwo',
-                                    prefix + 'SupportGemColdPenetration']}
+                                    {'id': prefix + 'SupportGemColdPenetration', 'level': 8, 'quality': 10}]}
         xml, code, _ = convert([self.file('Gems', self.build(skills=[skill]))])
         gems = validate_roundtrip(xml, code).findall('Skills/SkillSet/Skill/Gem')
         self.assertEqual([(g.get('gemId'), g.get('variantId')) for g in gems], [
             (prefix + 'SkillGemEviscerate', 'SwordEviscerate'),
             (prefix + 'SupportGemMartialTempoTwo', 'RapidAttacksSupportTwo'),
             (prefix + 'SupportGemElementalPenetration', 'ElementalPenetrationSupport')])
+        self.assertEqual((gems[2].get('level'), gems[2].get('quality')), ('1', '10'))
         self.assertEqual((gems[0].get('level'), gems[0].get('quality')), ('17', '15'))
 
     def test_unknown_active_never_orphans_support_and_unknown_support_keeps_siblings(self):
@@ -137,7 +138,7 @@ class ConverterTests(unittest.TestCase):
         self.assertEqual(root.find('Tree/Spec/Notes/Note').text, 'hello\nworld')
         gems = root.findall('Skills/SkillSet/Skill/Gem')
         self.assertEqual(len(gems), 2)
-        self.assertEqual(gems[0].get('level'), '1')
+        self.assertEqual(gems[0].get('level'), '20')
         self.assertEqual(gems[0].get('quality'), '0')
         self.assertEqual(gems[0].get('qualityId'), 'Default')
         self.assertEqual(gems[1].get('level'), '1')

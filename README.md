@@ -142,7 +142,7 @@ with `Rarity: ...`. This text takes precedence over the catalog and is copied li
 responsible for parsing the item's base and modifiers. Older custom catalogs without `uniques` keep
 unique names as notes; regenerate them with `catalog_tools.py` to include the unique templates.
 
-`level_interval` says when something is recommended for the character; it is **not a gem level**. When the input explicitly provides `level` and `quality`, they are preserved. PoB2 requires numeric XML fields even for support gems, so missing values use the minimum technical values `level=1` and `quality=0`; active gems with a missing level are flagged in the report for manual adjustment. The tool does not infer numbers from prose or equipment priorities.
+Converted skills use the guide's explicit gem level or default to level 20. Supports always use level 1. Quality is preserved and defaults to 0. The character range in `level_interval` does not set the gem level.
 
 The tool does not reconstruct DPS calculations, combat configuration, item modifiers described only in prose, attribute/mastery selections inferred from notes, tree links, or intervals as extra stages. The exception is an explicit Mobalytics quest-reward choice that exactly matches the bundled PoB2 catalog; it becomes a PoB2 Config input. Interval notes are preserved and each input file remains one stage. Inputs that do not follow the official JSON schema need a dedicated adapter.
 

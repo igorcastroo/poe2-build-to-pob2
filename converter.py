@@ -544,7 +544,7 @@ def convert(paths, catalog_path=None, map_path=None, tree_version=None,
     items = ET.SubElement(root, 'Items', activeItemSet='1', useSecondWeaponSet='false')
     active_path = Path(active_path).resolve() if active_path else None
     active_index = 1
-    notes = [title, 'Converted from .build files. Missing levels/quality remain unspecified; PoB applies its defaults.',
+    notes = [title, 'Converted from .build files. Skills default to level 20. Supports use level 1. Missing quality defaults to 0.',
              'Inventory hints are notes, not rolled equipment. Original stage JSON follows for lossless reference.']
     titles = set()
     item_counter = 0
@@ -665,17 +665,11 @@ def convert(paths, catalog_path=None, map_path=None, tree_version=None,
                 if gem.get('additional_text'):
                     attrs['note'] = str(gem['additional_text'])
                 # .build's level_interval is character availability, NOT gem level.
-                # PoB2 requires numeric level and quality attributes even for supports.
-                # Mobalytics does not export them, so use minimum technical values.
-                for field, low, high, default in (('level', 1, 40, 1), ('quality', 0, 100, 0)):
-                    if field in gem:
-                        val = gem[field]
-                        if type(val) is not int or not low <= val <= high:
-                            raise ConversionError(f'{stage_title}: {field} inválido em {gem["id"]}', report)
-                    else:
-                        val = default
-                        if j == 0 and field == 'level':
-                            stage['warnings'].append(f'{known["nameSpec"]}: nível não fornecido; definido como 1 para o XML do PoB2')
+                level = 1 if j else gem.get('level', 20)
+                quality = gem.get('quality', 0)
+                for field, val, low, high in (('level', level, 1, 40), ('quality', quality, 0, 100)):
+                    if type(val) is not int or not low <= val <= high:
+                        raise ConversionError(f'{stage_title}: {field} inválido em {gem["id"]}', report)
                     attrs[field] = str(val)
                 ET.SubElement(group, 'Gem', attrs)
         itemset = ET.SubElement(items, 'ItemSet', id=str(index), title=stage_title, useSecondWeaponSet='false')
