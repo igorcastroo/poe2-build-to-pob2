@@ -15,6 +15,11 @@ from converter import CATALOGS, LATEST_VERSION, MAX_INPUT, decode, read_json, va
 
 MAX_PAGE = 8 * 1024 * 1024
 MOBALYTICS_HOSTS = {"mobalytics.gg", "www.mobalytics.gg"}
+# The public slug redirects to another 404, but the author's permalink still works.
+GUIDE_FALLBACKS = dict.fromkeys((
+    "/poe-2/builds/cyclone-worldcutter-duelist-league-starter",
+    "/poe-2/builds/fgkorbyn21-eviscerate-duelist",
+), "/poe-2/profile/fgkorbyn21/builds/1-0-cyclone-worldcutter-duelist-league-starter-full-guide-breakdown-wip")
 DOCUMENT_ID = re.compile(r"^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$", re.I)
 EXPORT_QUERY = """query Poe2UgDocumentWidgetBuildPlannerExportQuery($input: Poe2UserGeneratedDocumentInputById!, $variantId: String!) {
   poe2 {
@@ -50,8 +55,8 @@ def validate_guide_url(value: str) -> str:
     parsed = urlparse(value.strip())
     if (parsed.scheme != "https" or parsed.username or parsed.password or parsed.port
             or parsed.hostname not in MOBALYTICS_HOSTS
-            or not parsed.path.startswith("/poe-2/builds/")):
-        raise MobalyticsImportError("Use a public https://mobalytics.gg/poe-2/builds/... link")
+            or not re.fullmatch(r"/poe-2/(?:profile/[^/]+/)?builds/[^/]+/?", parsed.path)):
+        raise MobalyticsImportError("Use a public Mobalytics PoE2 build link")
     return parsed.geturl()
 
 
@@ -400,6 +405,12 @@ def import_guide(url: str, destination: str | Path) -> ImportResult:
     url = validate_guide_url(url)
     session = _client()
     response = session.get(url, timeout=30)
+    if response.status_code == 404:
+        parsed = urlparse(url)
+        fallback = GUIDE_FALLBACKS.get(parsed.path.rstrip("/"))
+        if fallback:
+            url = parsed._replace(path=fallback).geturl()
+            response = session.get(url, timeout=30)
     if response.status_code != 200:
         raise MobalyticsImportError(f"Mobalytics returned HTTP {response.status_code} while opening the guide")
     if len(response.content) > MAX_PAGE:

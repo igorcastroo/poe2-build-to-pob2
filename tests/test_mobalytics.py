@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import patch, Mock
 
 from converter import encode
 from mobalytics import (_guide_tree_version, MobalyticsImportError, _document_id, _guide_jewels, _guide_runes, _guide_quest_rewards,
@@ -6,6 +7,18 @@ from mobalytics import (_guide_tree_version, MobalyticsImportError, _document_id
 
 
 class MobalyticsTests(unittest.TestCase):
+    @patch("mobalytics._client")
+    def test_removed_guide_retries_profile_with_original_query(self, client):
+        from mobalytics import import_guide
+        query = "?weaponSet=set2&tab=activeVariantId%2C4"
+        old = "https://mobalytics.gg/poe-2/builds/cyclone-worldcutter-duelist-league-starter" + query
+        profile = "https://mobalytics.gg/poe-2/profile/fgkorbyn21/builds/1-0-cyclone-worldcutter-duelist-league-starter-full-guide-breakdown-wip" + query
+        get = client.return_value.get
+        get.side_effect = [Mock(status_code=404), Mock(status_code=503)]
+        with self.assertRaisesRegex(MobalyticsImportError, "503"):
+            import_guide(old, ".")
+        self.assertEqual([call.args[0] for call in get.call_args_list], [old, validate_guide_url(profile)])
+
     def test_guide_tree_defaults_to_latest_unless_tagged(self):
         self.assertEqual(_guide_tree_version([]), '1_0')
         self.assertEqual(_guide_tree_version([{'groupSlug': 'patch', 'slug': '0-5-5'}]), '0_5')
