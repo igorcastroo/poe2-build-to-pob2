@@ -1,0 +1,4 @@
+interface:
+  display_name: "Revisar arquitetura"
+  short_description: "Identifique acoplamento e proponha mudanças graduais"
+  default_prompt: "Use $improve-codebase-architecture para avaliar a arquitetura e priorizar melhorias."

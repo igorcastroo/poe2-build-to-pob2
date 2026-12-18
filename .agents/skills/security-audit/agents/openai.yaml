@@ -1,0 +1,4 @@
+interface:
+  display_name: "Auditoria de segurança"
+  short_description: "Revise controles de acesso e proteção de dados no código"
+  default_prompt: "Use $security-audit para revisar os controles de segurança deste projeto."

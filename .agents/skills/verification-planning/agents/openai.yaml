@@ -1,0 +1,4 @@
+interface:
+  display_name: "Planejar a verificação"
+  short_description: "Teste correções com entradas reais e confira o resultado final"
+  default_prompt: "Use $verification-planning para verificar esta correção com o caso original."
